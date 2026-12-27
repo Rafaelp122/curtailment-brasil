@@ -67,6 +67,6 @@ Funcionalidade: Ingestão idempotente e resiliente dos portais ONS, CCEE e ANEEL
 - **Entrada:** CLI `argparse` (`list`, `inspect`, `sync --dataset --competencia --data-dir --force-refresh`) + variáveis `CURTAILMENT_DATA_DIR`, `CURTAILMENT_TIMEOUT_S`, `CURTAILMENT_MAX_RETRIES`.
 - **Saída esperada:** arquivos em `data/raw/<dataset>/<competencia>/`, linha JSON append-only em `manifest.jsonl`, mensagens operacionais em `stdout` e exit code `0`.
 - **Erros previstos:** `SecurityValidationError`, `InvalidPayloadError`, `PortalUnavailableError`, `LookupError` (saída em `stderr`, exit code `1`; uso inválido da CLI retorna `2`).
-- **Link de contrato:** [data-contract-template.yaml](../data/data-contract-template.yaml) *(substituído pelos 4 contratos `*.odcs.yaml` reais após responder `P-01..P-05`).*
+- **Link de contrato:** [data-contract-template.yaml](../data/_templates/data-contract-template.yaml) *(substituído pelos 4 contratos `*.odcs.yaml` reais após responder `P-01..P-05`).*
 
 <!-- Gate 4: ../../checklists/quality-gates.md#gate-4--especificação-e-contratos -->

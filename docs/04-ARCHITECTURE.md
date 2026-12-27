@@ -22,8 +22,8 @@ flowchart LR
 | Origem → Destino | Direção | Modo | Tipo de Contrato | Link / Local do Contrato |
 | --- | --- | --- | --- | --- |
 | Usuário → CLI `src/ingestion` | Entrada | Flags (`argparse`) | Exit codes (`0`, `1`, `2`) + `--help` | Planejado na Fase 2 ([ingestao-idempotente.md](./specs/ingestao-idempotente.md)) |
-| ONS / CCEE / ANEEL → `src/ingestion` | Entrada | Lote HTTP (`https`) | `ODCS v3.2.0` *(template ativo até o spike)* | [data-contract-template.yaml](./data/data-contract-template.yaml) |
-| `src/ingestion` → `dbt-duckdb` | Interna | Arquivos locais + `manifest.jsonl` | Esquema `STTM` + `SHA-256` local | [bus-matrix.md](./data/bus-matrix.md) e [sttm-template.csv](./data/sttm-template.csv) |
+| ONS / CCEE / ANEEL → `src/ingestion` | Entrada | Lote HTTP (`https`) | `ODCS v3.2.0` *(template ativo até o spike)* | [data-contract-template.yaml](./data/_templates/data-contract-template.yaml) |
+| `src/ingestion` → `dbt-duckdb` | Interna | Arquivos locais + `manifest.jsonl` | Esquema `STTM` + `SHA-256` local | [bus-matrix.md](./data/bus-matrix.md) e [sttm-template.csv](./data/_templates/sttm-template.csv) |
 | `dbt-duckdb` → `analysis/` | Saída | SQL em `DuckDB` | Tabelas analíticas testadas (`dbt test`) | Planejado na Fase 2 (`marts/`) |
 
 ## Requisitos Não Funcionais de Sobrevivência (RNFs)
