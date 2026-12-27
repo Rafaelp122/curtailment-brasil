@@ -16,6 +16,7 @@ Projeto ponta a ponta de Engenharia de Dados para mensurar e explicar o *curtail
 | [docs/04-ARCHITECTURE.md](./docs/04-ARCHITECTURE.md) | Diagrama Mermaid, fronteiras, RNFs e Runbook mínimo |
 | [docs/adr/README.md](./docs/adr/README.md) | Decisões arquiteturais (`Proposed` até validação) |
 | [docs/data/bus-matrix.md](./docs/data/bus-matrix.md) | Matriz Bus, grãos nativos e catálogo de KPIs |
+| [docs/specs/ingestao-idempotente.md](./docs/specs/ingestao-idempotente.md) | Spec EARS + Gherkin da ingestão e perguntas abertas (`P-01..P-05`) |
 | [checklists/quality-gates.md](./checklists/quality-gates.md) | Critérios binários dos Gates 1 a 6 |
 
 ## Verificação Local (Fase 1)

@@ -58,15 +58,21 @@ class TestSoloKit(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
 
     def test_new_adr_creates_sequential_and_updates_index(self) -> None:
+        existing = [
+            int(p.name[:4])
+            for p in (self.work / "docs/adr").glob("[0-9][0-9][0-9][0-9]-*.md")
+            if p.name != "0000-template.md"
+        ]
+        n1, n2 = f"{max(existing, default=0) + 1:04d}", f"{max(existing, default=0) + 2:04d}"
         p1 = run_cli(["new-adr", "Autenticação JWT & Sessões!"], self.work)
         p2 = run_cli(["new-adr", "Fila Assíncrona"], self.work)
         self.assertEqual(p1.returncode, 0, p1.stderr)
         self.assertEqual(p2.returncode, 0, p2.stderr)
-        self.assertTrue((self.work / "docs/adr/0001-autenticacao-jwt-sessoes.md").is_file())
-        self.assertTrue((self.work / "docs/adr/0002-fila-assincrona.md").is_file())
+        self.assertTrue((self.work / f"docs/adr/{n1}-autenticacao-jwt-sessoes.md").is_file())
+        self.assertTrue((self.work / f"docs/adr/{n2}-fila-assincrona.md").is_file())
         idx = (self.work / "docs/adr/README.md").read_text(encoding="utf-8")
-        self.assertIn("0001-autenticacao-jwt-sessoes.md", idx)
-        self.assertIn("0002-fila-assincrona.md", idx)
+        self.assertIn(f"{n1}-autenticacao-jwt-sessoes.md", idx)
+        self.assertIn(f"{n2}-fila-assincrona.md", idx)
         self.assertEqual(run_cli(["check"], self.work).returncode, 0)
 
     def test_new_adr_rejects_empty_title(self) -> None:

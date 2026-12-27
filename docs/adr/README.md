@@ -22,3 +22,5 @@ Antes de criar um novo arquivo aqui, responda:
 | ID | Título | Status | Data | Motivador |
 | --- | --- | --- | --- | --- |
 | `0000` | [Template de ADR](./0000-template.md) | Template | — | — |
+| `0001` | [DuckDB e manifest SHA-256 sem pyarrow no nucleo](./0001-duckdb-e-manifest-sha-256-sem-pyarrow-no-nucleo.md) | `Proposed` | 2026-12-26 | `RNF-01`, `RNF-03`, `RNF-05` |
+| `0002` | [Formula curtailment grao 30min PLD submercado e CEG nullable](./0002-formula-curtailment-grao-30min-pld-submercado-e-ceg-nullable.md) | `Proposed` | 2026-12-26 | Reconciliação `≤ 0,001 MWh` e REN 1.030/1.073 |
