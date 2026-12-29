@@ -13,7 +13,7 @@
 | **Geração Limitada** | `ons` / `staging` | Teto máximo de geração imposto em tempo real pelo ONS (`val_geracaolimitada`); quando nulo, não houve limitação ativa. | Meta, capacidade |
 | **Geração de Referência** | `ons` / `staging` | Estimativa contrafactual bruta de potência que o ativo geraria sem corte, baseada em vento ou irradiância (`val_geracaoreferencia`). | Previsão, referência final |
 | **Geração de Referência Final** | `ons` / `staging` | Referência ajustada pelo ONS após critérios de disponibilidade eletromecânica e tolerâncias regulatórias (`val_geracaoreferenciafinal`). | Geração verificada, referência bruta |
-| **Razão de Restrição** | `ons` / `marts` | Código que classifica a causa do corte (`REL`: indisponibilidade externa; `CNF`: confiabilidade; `ENE`: energética; `PAR`: parada; `OUT`: outros). | Motivo genérico, tipo de erro |
+| **Razão de Restrição** | `ons` / `marts` | Código que classifica a causa do corte (`REL`: indisponibilidade externa, incluindo paradas na transmissão; `CNF`: confiabilidade; `ENE`: energética; `PAR`: restrição indicada no Parecer de Acesso; `OUT`: outros). | Motivo genérico, tipo de erro, parada programada para `PAR` |
 | **Subsistema** | `ons` | Divisão físico-operativa do Sistema Interligado Nacional publicada pelo ONS (`SE`, `S`, `NE`, `N`). | Submercado (use só no contexto CCEE), região |
 | **Submercado** | `ccee` / `marts` | Divisão comercial de formação de preços utilizada pela CCEE para apurar o `PLD Horário` (`SE`, `S`, `NE`, `N`). | Subsistema (use só no contexto ONS), zona |
 | **CEG** | `aneel` / `ons` | Código Único de Empreendimento de Geração atribuído pela ANEEL (`CodCEG` no `SIGA` e `ceg` no ONS); pode vir nulo ou `'-'` em agregações. | ID do ativo, código ONS |
