@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -40,6 +40,9 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_MANIFEST_FIELDS: frozenset[str] = frozenset(f.name for f in fields(ManifestEntry))
+
+
 def latest_committed(manifest_path: Path) -> dict[tuple[str, str], ManifestEntry]:
     latest: dict[tuple[str, str], ManifestEntry] = {}
     if not manifest_path.is_file():
@@ -48,10 +51,21 @@ def latest_committed(manifest_path: Path) -> dict[tuple[str, str], ManifestEntry
         for line in fh:
             if not line.strip():
                 continue
-            data = json.loads(line)
+            raw = json.loads(line)
+            data = {k: v for k, v in raw.items() if k in _MANIFEST_FIELDS}
             if data.get("status") in {"ok", "revised"}:
                 entry = ManifestEntry(**data)
                 latest[(entry.source, entry.competencia)] = entry
+            elif data.get("status") == "skipped":
+                src, comp = data.get("source"), data.get("competencia")
+                prev = latest.get((src, comp)) if isinstance(src, str) and isinstance(comp, str) \
+                    else None
+                etag, lm = data.get("remote_etag"), data.get("remote_last_modified")
+                if prev and data.get("local_sha256") == prev.local_sha256 and (etag or lm):
+                    latest[(prev.source, prev.competencia)] = replace(
+                        prev, remote_etag=etag or prev.remote_etag,
+                        remote_last_modified=lm or prev.remote_last_modified,
+                    )
     return latest
 
 

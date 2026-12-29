@@ -7,27 +7,13 @@ import re
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlencode
 
+from ingestion import manifest, storage
 from ingestion.config import DATASET_SPECS, DatasetSpec, Settings, SourceName
 from ingestion.http import InvalidPayloadError, SafeHttpClient
-from ingestion.manifest import (
-    ManifestEntry,
-    RevisionEntry,
-    append_manifest,
-    append_revision,
-    latest_committed,
-    utc_now_iso,
-)
-from ingestion.storage import (
-    ValidationResult,
-    atomic_replace,
-    quarantine_file,
-    resolve_safe_path,
-    validate_with_duckdb,
-)
 
 ONS_S3_BASE = "https://ons-aws-prod-opendata.s3.amazonaws.com"
 CCEE_PACKAGE_SHOW = "https://dadosabertos.ccee.org.br/api/3/action/package_show"
@@ -40,6 +26,13 @@ class RemoteResource:
     competencia: str
     url: str
     filename: str
+
+
+def _unique_sorted(items: list[RemoteResource]) -> list[RemoteResource]:
+    keys = [(r.source, r.competencia) for r in items]
+    if len(keys) != len(set(keys)):
+        raise InvalidPayloadError(f"Competência duplicada em {items[0].source}")
+    return sorted(items, key=lambda r: r.competencia)
 
 
 def list_ons_resources(client: SafeHttpClient, spec: DatasetSpec) -> list[RemoteResource]:
@@ -60,7 +53,7 @@ def list_ons_resources(client: SafeHttpClient, spec: DatasetSpec) -> list[Remote
         token = root.findtext("s3:NextContinuationToken", default="", namespaces=S3_NS) or None
         if not token:
             break
-    return sorted(items, key=lambda r: r.competencia)
+    return _unique_sorted(items)
 
 
 def list_ccee_resources(client: SafeHttpClient, spec: DatasetSpec) -> list[RemoteResource]:
@@ -75,7 +68,7 @@ def list_ccee_resources(client: SafeHttpClient, spec: DatasetSpec) -> list[Remot
         and res.get("url")
         and (m := pattern.search(str(res.get("name", ""))))
     ]
-    return sorted(items, key=lambda r: r.competencia)
+    return _unique_sorted(items)
 
 
 def sync_sources(
@@ -86,15 +79,15 @@ def sync_sources(
     competencia: str | None = None,
     force_refresh: bool = False,
     run_id: str | None = None,
-    validator: Callable[[Path, DatasetSpec], ValidationResult] | None = None,
-) -> list[ManifestEntry]:
+    validator: Callable[[Path, DatasetSpec], storage.ValidationResult] | None = None,
+) -> list[manifest.ManifestEntry]:
     rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
-    manifest_p = resolve_safe_path(settings.data_dir, "manifest.jsonl")
-    revisions_p = resolve_safe_path(settings.data_dir, "audit_revisions.jsonl")
-    quarantine_d = resolve_safe_path(settings.data_dir, "quarantine")
-    committed = latest_committed(manifest_p)
-    check_fn = validator or validate_with_duckdb
-    results: list[ManifestEntry] = []
+    manifest_p = storage.resolve_safe_path(settings.data_dir, "manifest.jsonl")
+    revisions_p = storage.resolve_safe_path(settings.data_dir, "audit_revisions.jsonl")
+    quarantine_d = storage.resolve_safe_path(settings.data_dir, "quarantine")
+    committed = manifest.latest_committed(manifest_p)
+    check_fn = validator or storage.validate_with_duckdb
+    results: list[manifest.ManifestEntry] = []
     for src in sources:
         spec = DATASET_SPECS[src]
         lister = list_ons_resources if spec.portal == "ons" else list_ccee_resources
@@ -102,51 +95,61 @@ def sync_sources(
             if competencia and res.competencia != competencia:
                 continue
             prev = committed.get((res.source, res.competencia))
-            if spec.portal == "ons" and not force_refresh and prev is not None:
+            final_p = storage.resolve_safe_path(
+                settings.raw_dir, res.source, res.competencia, res.filename
+            )
+            if spec.portal == "ons" and not force_refresh and prev and final_p.is_file():
                 etag, lm = client.head(res.url)
                 if etag and lm and etag == prev.remote_etag and lm == prev.remote_last_modified:
-                    entry = ManifestEntry(
+                    entry = manifest.ManifestEntry(
                         rid, res.source, res.competencia, res.url, etag, lm, prev.local_sha256,
-                        prev.row_count, prev.schema_hash, "skipped", utc_now_iso(),
+                        prev.row_count, prev.schema_hash, "skipped", manifest.utc_now_iso(),
                     )
-                    append_manifest(manifest_p, entry)
+                    manifest.append_manifest(manifest_p, entry)
                     results.append(entry)
                     continue
-            final_p = resolve_safe_path(settings.raw_dir, res.source, res.competencia, res.filename)
             tmp_p = final_p.with_suffix(f"{final_p.suffix}.tmp")
             try:
                 dl = client.stream_to_file(res.url, tmp_p)
                 val = check_fn(tmp_p, spec)
             except InvalidPayloadError:
-                quarantine_file(tmp_p, quarantine_d, res.source, res.competencia)
-                entry = ManifestEntry(
+                storage.quarantine_file(tmp_p, quarantine_d, res.source, res.competencia)
+                entry = manifest.ManifestEntry(
                     rid, res.source, res.competencia, res.url, None, None,
-                    None, None, None, "quarantined", utc_now_iso(),
+                    None, None, None, "quarantined", manifest.utc_now_iso(),
                 )
-                append_manifest(manifest_p, entry)
+                manifest.append_manifest(manifest_p, entry)
                 results.append(entry)
                 continue
             etag, lm = (dl.etag, dl.last_modified) if spec.portal == "ons" else (None, None)
             if not force_refresh and prev is not None and dl.sha256 == prev.local_sha256:
-                tmp_p.unlink(missing_ok=True)
+                if final_p.is_file():
+                    tmp_p.unlink(missing_ok=True)
+                else:
+                    storage.atomic_replace(tmp_p, final_p)
                 status = "skipped"
             elif prev is not None and prev.local_sha256 and dl.sha256 != prev.local_sha256:
-                atomic_replace(tmp_p, final_p)
+                storage.atomic_replace(tmp_p, final_p)
                 status = "revised"
             else:
-                atomic_replace(tmp_p, final_p)
+                storage.atomic_replace(tmp_p, final_p)
                 status = "ok"
-            entry = ManifestEntry(
+            entry = manifest.ManifestEntry(
                 rid, res.source, res.competencia, dl.final_url, etag, lm,
-                dl.sha256, val.row_count, val.schema_hash, status, utc_now_iso(),
+                dl.sha256, val.row_count, val.schema_hash, status, manifest.utc_now_iso(),
             )
             if status in {"ok", "revised"}:
                 committed[(res.source, res.competencia)] = entry
+            elif status == "skipped" and prev is not None and (etag or lm):
+                committed[(res.source, res.competencia)] = replace(
+                    prev, remote_etag=etag or prev.remote_etag,
+                    remote_last_modified=lm or prev.remote_last_modified,
+                )
             if status == "revised" and prev is not None and prev.local_sha256:
-                append_revision(revisions_p, RevisionEntry(
+                manifest.append_revision(revisions_p, manifest.RevisionEntry(
                     rid, res.source, res.competencia, prev.local_sha256, dl.sha256,
                     dl.final_url, etag, lm, entry.fetched_at_utc,
                 ))
-            append_manifest(manifest_p, entry)
+            manifest.append_manifest(manifest_p, entry)
             results.append(entry)
     return results

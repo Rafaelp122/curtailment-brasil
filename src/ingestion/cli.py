@@ -38,7 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     selected: tuple[SourceName, ...] = (
         ("ons_eol", "ons_ufv", "ccee_pld") if args.source == "all" else (args.source,)
     )
-    run_id = f"gha-{os.environ['GITHUB_RUN_ID']}" if os.getenv("GITHUB_RUN_ID") else None
+    gid = os.getenv("GITHUB_RUN_ID")
+    run_id = f"gha-{gid}-{os.getenv('GITHUB_RUN_ATTEMPT', '1')}" if gid else None
     try:
         with httpx.Client(timeout=settings.timeout_s) as raw_client:
             http = SafeHttpClient(
