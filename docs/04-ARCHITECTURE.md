@@ -11,15 +11,23 @@ flowchart LR
     ONS["ONS S3 Público (Parquet / HEAD+ETag)"] --> GHA["GitHub Actions Runner (src/ingestion)"]
     CCEE["CCEE CKAN + Download (CSV / GET+SHA-256)"] --> GHA
     PREV["Release anterior (manifest.jsonl)"] --> GHA
-    GHA --> RAW[("Workspace efêmero + audit_revisions")]
+    GHA --> RAW[("Bronze: data/raw + manifest.jsonl + audit_revisions")]
     GHA --> QUAR[("Artifact de quarentena em falha")]
-    SEED["Seed ANEEL (Limites PLD, Git)"] --> DBT["DuckDB + dbt-duckdb"]
-    RAW --> DBT
-    FIX["data/fixtures (CI offline)"] --> DBT
-    DBT --> GOLD["Camada Gold (Fatos + Marts + SCD2)"]
+    SEED["Seed ANEEL (Limites PLD, Git)"] --> SIL["Silver: DuckDB + dbt (staging + intermediate)"]
+    RAW --> SIL
+    FIX["data/fixtures (CI offline)"] --> SIL
+    SIL --> GOLD["Gold: dbt marts (Fatos + Marts + SCD2)"]
     GOLD --> REL["GitHub Release (Parquet Gold + manifest + SHA256SUMS)"]
     REL --> AN["analysis (relatório + README 60s)"]
 ```
+
+### Mapeamento Explícito das Camadas (`Medallion` × `dbt`)
+
+| Camada Medallion | Equivalente no Projeto (`dbt` / Python) | Papel | Contrato / Qualidade |
+| --- | --- | --- | --- |
+| **Bronze (`raw`)** | `src/ingestion/` (`data/raw/` + `manifest.jsonl` + `audit_revisions`) | Cópia fiel das fontes ONS/CCEE, validada por `SHA-256`, segurança HTTP e allowlist `25`/`6`. | `ODCS` + `STTM` (`bronze_manifest`) |
+| **Silver (`staging` + `intermediate`)** | `dbt/models/staging/` (`stg_ons_curtailment`, `stg_ccee_pld_horario`) e `dbt/models/intermediate/` (`int_curtailment_hourly`) | Limpeza, fuso `America/Sao_Paulo`, `SUBMERCADO → N/NE/SE/S`, `is_restricted`, `has_telemetry_gap`, `GNRaf × 0,5`, `SUM()` de `30 min → 1 h` e `LEFT JOIN` com `PLD` (`has_pld`). | Testes `dbt` (sem YAML `ODCS` separado — Opção A) |
+| **Gold (`marts`)** | `dbt/models/marts/` (`gold_curtailment_hourly`, `gold_aggregation_error`) + `dbt/snapshots/` (`SCD2` seed `ANEEL`) | Tabelas finais prontas para consumo analítico e exportação em Parquet na GitHub Release. | `ODCS` + `STTM` (`gold_*`) + testes `dbt` |
 
 ## Módulos Internos Previstos (`src/ingestion/` — Escopo S plano)
 

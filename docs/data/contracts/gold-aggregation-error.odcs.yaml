@@ -1,0 +1,135 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: urn:datacontract:curtailment-brasil:gold_aggregation_error
+name: "gold_aggregation_error"
+version: 1.0.0
+status: draft
+
+team:
+  name: curtailment-brasil
+  description: Pipeline aberto de análise horária do curtailment no SEB.
+  members:
+    - username: Rafaelp122
+      name: Rafael
+      role: Data Product Owner
+
+schema:
+  - name: gold_aggregation_error
+    physicalName: gold.gold_aggregation_error
+    description: "1 linha representa 1 janela_tipo × 1 competencia (YYYY-MM) × 1 id_subsistema × 1 fonte, com decomposição exata por COVAR_POP."
+    properties:
+      - name: janela_tipo
+        logicalType: string
+        physicalType: varchar(16)
+        required: true
+        primaryKey: true
+        description: "Segregação da janela temporal (dual_source ou eol_historico)."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["dual_source", "eol_historico"]
+            description: "Impede misturar contexto apenas eólico nas médias dual-source."
+      - name: competencia
+        logicalType: string
+        physicalType: char(7)
+        required: true
+        primaryKey: true
+        description: "Mês de referência no formato YYYY-MM."
+      - name: id_subsistema
+        logicalType: string
+        physicalType: varchar(4)
+        required: true
+        primaryKey: true
+        description: "Subsistema/Submercado (N, NE, SE, S)."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["N", "NE", "SE", "S"]
+            description: "Somente os 4 subsistemas do SIN."
+      - name: fonte
+        logicalType: string
+        physicalType: varchar(8)
+        required: true
+        primaryKey: true
+        description: "Tecnologia (EOL ou UFV)."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["EOL", "UFV"]
+            description: "Somente EOL e UFV."
+      - name: n_horas
+        logicalType: integer
+        physicalType: integer
+        required: true
+        description: "Total de horas com has_pld = TRUE no recorte (inclui horas com C_h = 0)."
+      - name: corte_mwh
+        logicalType: number
+        physicalType: decimal(18,4)
+        required: true
+        description: "Soma de energia cortada apurada no recorte (exclui lacunas NULL)."
+      - name: geracao_mwh
+        logicalType: number
+        physicalType: decimal(18,4)
+        required: true
+        description: "Soma da energia verificada da geração centralizada no recorte."
+      - name: taxa_curtailment_pct
+        logicalType: number
+        physicalType: decimal(10,6)
+        required: false
+        description: "corte_mwh / NULLIF(geracao_mwh + corte_mwh, 0)."
+      - name: pld_medio_simples_rs_mwh
+        logicalType: number
+        physicalType: decimal(18,4)
+        required: true
+        description: "Média aritmética simples do PLD horário nas N horas do recorte."
+      - name: pld_medio_cortado_rs_mwh
+        logicalType: number
+        physicalType: decimal(18,4)
+        required: false
+        description: "SUM(C_h * P_h) / NULLIF(SUM(C_h), 0)."
+      - name: v_real_rs
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: true
+        description: "Exposição marginal horária real SUM(C_h * P_h)."
+      - name: v_unif_rs
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: true
+        description: "Valoração uniforme pelo PLD médio simples (SUM(C_h) * AVG(P_h))."
+      - name: covar_pop_c_p
+        logicalType: number
+        physicalType: double
+        required: true
+        description: "Covariância populacional COVAR_POP(C_h, P_h) incluindo C_h = 0."
+      - name: eps_perfil_rs
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: true
+        description: "Erro de perfil horário (v_unif_rs - v_real_rs = -n_horas * covar_pop_c_p)."
+      - name: n_telemetry_gap_slots
+        logicalType: integer
+        physicalType: integer
+        required: true
+        description: "Total de patamares de 30 min com lacuna de telemetria no recorte."
+    quality:
+      - type: sql
+        query: "SELECT COUNT(*) FROM gold.gold_aggregation_error WHERE ABS((v_real_rs) - (v_unif_rs + n_horas * covar_pop_c_p)) > GREATEST(1e-3, 1e-9 * GREATEST(ABS(v_real_rs), ABS(v_unif_rs + n_horas * covar_pop_c_p)))"
+        mustBe: 0
+        description: "Identidade algébrica da covariância populacional (rtol=1e-9, atol=1e-3)."
+
+slaProperties:
+  - property: latency
+    value: 7
+    unit: d
+    description: "Recalculada a cada Release no GitHub Actions."
+  - property: availability
+    value: 99.5
+    unit: "%"
+    description: "Publicada como Parquet imutável em GitHub Releases."

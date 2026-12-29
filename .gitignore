@@ -6,6 +6,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
-data/
+/data/
 *.duckdb
 *.duckdb.wal

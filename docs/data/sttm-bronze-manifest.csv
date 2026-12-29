@@ -1,0 +1,12 @@
+target_table,target_column,data_type,nullable,source_system,source_table,source_column,transformation_rule,default_if_null,example_in,example_out,owner_status
+bronze_manifest,run_id,varchar(64),false,src/ingestion,runtime,run_id,UUID4 ou GITHUB_RUN_ID da execução,N/A,gha-123456,gha-123456,draft
+bronze_manifest,source,varchar(32),false,src/ingestion,cli,source,Enum normalizado da fonte v1,N/A,ons_eol,ons_eol,draft
+bronze_manifest,competencia,varchar(16),false,ons|ccee,filename_or_title,competencia,Extrai YYYY-MM (ONS) ou YYYY (CCEE),N/A,RESTRICAO_COFF_EOLICA_2025_08.parquet,2025-08,draft
+bronze_manifest,source_url,varchar(512),false,ons|ccee,http,url,URL HTTPS validada pela allowlist de hosts,N/A,https://ons-aws-prod-opendata.s3.amazonaws.com/dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_08.parquet,https://ons-aws-prod-opendata.s3.amazonaws.com/dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_08.parquet,draft
+bronze_manifest,remote_etag,varchar(128),true,ons,http_head,ETag,Remove aspas do ETag do HEAD S3 (nulo na CCEE),NULL,"""bb0dcd901387e3ce2dec26dc0855816f-2""",bb0dcd901387e3ce2dec26dc0855816f-2,draft
+bronze_manifest,remote_last_modified,varchar(64),true,ons,http_head,Last-Modified,Valor bruto ISO/RFC do S3 (ignorado na CCEE),NULL,"Wed, 23 Dec 2026 13:33:33 GMT","Wed, 23 Dec 2026 13:33:33 GMT",draft
+bronze_manifest,local_sha256,char(64),true,src/ingestion,stream,bytes,SHA-256 hex minúsculo calculado durante o streaming,NULL,<stream parquet 5694972 bytes>,7ab1ae2219ed...,draft
+bronze_manifest,row_count,bigint,true,duckdb,validation,count,COUNT(*) via DuckDB após checagem de allowlist,NULL,229152,229152,draft
+bronze_manifest,schema_hash,char(64),true,duckdb,validation,describe,SHA-256 da lista ordenada de colunas e tipos,NULL,25 colunas ONS v1.6,<sha256-64-hex>,draft
+bronze_manifest,status,varchar(16),false,src/ingestion,state_machine,status,"Classifica resultado em ok, skipped, revised, quarantined ou error",N/A,same_sha256,skipped,draft
+bronze_manifest,fetched_at_utc,timestamptz,false,src/ingestion,clock,utc_now,Timestamp ISO-8601 UTC ao encerrar a coleta,N/A,2026-12-28T22:51:00Z,2026-12-28T22:51:00Z,draft

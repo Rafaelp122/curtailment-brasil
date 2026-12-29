@@ -1,0 +1,117 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: urn:datacontract:curtailment-brasil:bronze_manifest
+name: "bronze_manifest"
+version: 1.0.0
+status: draft
+
+team:
+  name: curtailment-brasil
+  description: Pipeline aberto de análise horária do curtailment no SEB.
+  members:
+    - username: Rafaelp122
+      name: Rafael
+      role: Data Product Owner
+
+schema:
+  - name: bronze_manifest
+    physicalName: manifest.jsonl
+    description: "1 linha representa 1 tentativa de coleta de 1 Recurso em 1 execução (run_id)."
+    properties:
+      - name: run_id
+        logicalType: string
+        physicalType: varchar(64)
+        required: true
+        primaryKey: true
+        description: "Identificador único da execução (UUID ou run_id do GitHub Actions)."
+        quality:
+          - type: library
+            metric: nullValues
+            mustBe: 0
+            description: "run_id nunca pode ser nulo."
+      - name: source
+        logicalType: string
+        physicalType: varchar(32)
+        required: true
+        primaryKey: true
+        description: "Identificador do dataset coletado."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["ons_eol", "ons_ufv", "ccee_pld"]
+            description: "Somente fontes da v1."
+      - name: competencia
+        logicalType: string
+        physicalType: varchar(16)
+        required: true
+        primaryKey: true
+        description: "Competência energética (YYYY-MM no ONS ou YYYY na CCEE)."
+        quality:
+          - type: library
+            metric: nullValues
+            mustBe: 0
+            description: "competencia nunca pode ser nula."
+      - name: source_url
+        logicalType: string
+        physicalType: varchar(512)
+        required: true
+        description: "URL HTTPS exata requisitada na coleta."
+      - name: remote_etag
+        logicalType: string
+        physicalType: varchar(128)
+        required: false
+        description: "ETag HTTP do HEAD (gatilho barato no ONS; nulo na CCEE onde HEAD retorna 405)."
+      - name: remote_last_modified
+        logicalType: string
+        physicalType: varchar(64)
+        required: false
+        description: "Cabeçalho Last-Modified retornado pelo S3 do ONS (ignorado na CCEE)."
+      - name: local_sha256
+        logicalType: string
+        physicalType: char(64)
+        required: false
+        description: "Hash SHA-256 calculado em stream sobre o arquivo baixado (identidade imutável)."
+      - name: row_count
+        logicalType: integer
+        physicalType: bigint
+        required: false
+        description: "Contagem de linhas validada via DuckDB."
+      - name: schema_hash
+        logicalType: string
+        physicalType: char(64)
+        required: false
+        description: "SHA-256 da lista ordenada de nomes e tipos das colunas validadas."
+      - name: status
+        logicalType: string
+        physicalType: varchar(16)
+        required: true
+        description: "Resultado da tentativa de coleta."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["ok", "skipped", "revised", "quarantined", "error"]
+            description: "Status pertence ao domínio controlado de ingestão."
+      - name: fetched_at_utc
+        logicalType: timestamp
+        physicalType: timestamptz
+        required: true
+        description: "Timestamp UTC do término da tentativa de coleta."
+    quality:
+      - type: sql
+        query: "SELECT COUNT(*) FROM bronze_manifest WHERE status IN ('ok', 'revised') AND (local_sha256 IS NULL OR row_count IS NULL OR row_count <= 0)"
+        mustBe: 0
+        description: "Coletas ok ou revised exigem SHA-256 e row_count > 0."
+
+slaProperties:
+  - property: latency
+    value: 7
+    unit: d
+    description: "Execução sob demanda na v1 (agenda semanal prevista na v1.1)."
+  - property: availability
+    value: 99.0
+    unit: "%"
+    description: "Manifest carregado da Release anterior e republicado a cada run verde."

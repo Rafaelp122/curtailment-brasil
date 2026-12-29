@@ -1,0 +1,124 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: urn:datacontract:curtailment-brasil:gold_curtailment_hourly
+name: "gold_curtailment_hourly"
+version: 1.0.0
+status: draft
+
+team:
+  name: curtailment-brasil
+  description: Pipeline aberto de análise horária do curtailment no SEB.
+  members:
+    - username: Rafaelp122
+      name: Rafael
+      role: Data Product Owner
+
+schema:
+  - name: gold_curtailment_hourly
+    physicalName: gold.gold_curtailment_hourly
+    description: "1 linha representa 1 fonte × 1 id_ons × 1 hora cheia (America/Sao_Paulo) × 1 cod_razaorestricao (inclui SEM_RESTRICAO)."
+    properties:
+      - name: fonte
+        logicalType: string
+        physicalType: varchar(8)
+        required: true
+        primaryKey: true
+        description: "Tecnologia renovável centralizada."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["EOL", "UFV"]
+            description: "Somente eólica (EOL) e solar fotovoltaica (UFV)."
+      - name: id_ons
+        logicalType: string
+        physicalType: varchar(32)
+        required: true
+        primaryKey: true
+        description: "Identificador do Ponto de Geração no ONS (Conjunto de Usinas ou usina individual)."
+      - name: data_hora_brt
+        logicalType: timestamp
+        physicalType: timestamp
+        required: true
+        primaryKey: true
+        description: "Início da hora cheia em America/Sao_Paulo (DATE_TRUNC('hour', din_instante))."
+      - name: cod_razaorestricao
+        logicalType: string
+        physicalType: varchar(16)
+        required: true
+        primaryKey: true
+        description: "Razão oficial RO-AO.BR.13 (PAR = Parecer de Acesso) ou SEM_RESTRICAO quando não houve limitação."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["ENE", "CNF", "REL", "PAR", "OUT", "SEM_RESTRICAO"]
+            description: "Domínio controlado conforme RO-AO.BR.13."
+      - name: id_subsistema
+        logicalType: string
+        physicalType: varchar(4)
+        required: true
+        description: "Código do Subsistema/Submercado normalizado."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["N", "NE", "SE", "S"]
+            description: "Somente os 4 subsistemas do SIN."
+      - name: is_dual_source_window
+        logicalType: boolean
+        physicalType: boolean
+        required: true
+        description: "TRUE entre 2024-04-01 e 2026-12-31; FALSE no contexto eólico histórico (2021-10-01 a 2024-03-31)."
+      - name: geracao_mwh_hora
+        logicalType: number
+        physicalType: decimal(18,6)
+        required: true
+        description: "Soma da energia verificada nas meias-horas daquele grupo (SUM(val_geracao * 0.5))."
+      - name: corte_mwh_hora
+        logicalType: number
+        physicalType: decimal(18,6)
+        required: false
+        description: "Soma da energia cortada via GNRaf (0 quando SEM_RESTRICAO; NULL se todos os patamares do grupo tiverem lacuna de telemetria)."
+      - name: n_telemetry_gap_slots
+        logicalType: integer
+        physicalType: integer
+        required: true
+        description: "Quantidade de patamares de 30 min com has_telemetry_gap = TRUE dentro do grupo."
+      - name: pld_hora_rs_mwh
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: false
+        description: "PLD horário da CCEE no Submercado (LEFT JOIN; obrigatório em meses fechados)."
+      - name: has_pld
+        logicalType: boolean
+        physicalType: boolean
+        required: true
+        description: "TRUE quando o LEFT JOIN encontrou PLD horário correspondente."
+      - name: valor_estimado_rs
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: false
+        description: "Exposição marginal bruta ao PLD (corte_mwh_hora * pld_hora_rs_mwh); não equivale a ESS."
+    quality:
+      - type: sql
+        query: "SELECT COUNT(*) FROM gold.gold_curtailment_hourly WHERE cod_razaorestricao = 'SEM_RESTRICAO' AND corte_mwh_hora <> 0"
+        mustBe: 0
+        description: "Intervalos sem restrição devem ter corte_mwh_hora = 0."
+      - type: sql
+        query: "SELECT COUNT(*) FROM gold.gold_curtailment_hourly WHERE corte_mwh_hora < 0 OR geracao_mwh_hora < 0"
+        mustBe: 0
+        description: "Conservação física: energias nunca negativas."
+
+slaProperties:
+  - property: latency
+    value: 7
+    unit: d
+    description: "Atualizada sob demanda via GitHub Actions Release (data-vYYYY-MM-DD)."
+  - property: availability
+    value: 99.5
+    unit: "%"
+    description: "Publicada como Parquet imutável em GitHub Releases."
