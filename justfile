@@ -54,3 +54,11 @@ check *args:
 [group('Verificação')]
 kit-test:
     python3 -m unittest scripts/test_solo_kit.py -v
+
+# Executa verificação completa do projeto Python (ruff, basedpyright, pytest e solo_kit check).
+[group('Verificação')]
+verify:
+    uv run ruff check src tests
+    uv run basedpyright
+    uv run pytest -v
+    python3 scripts/solo_kit.py check --strict-prose
