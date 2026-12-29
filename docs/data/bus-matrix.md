@@ -52,5 +52,5 @@
 ## Regras de Validação
 
 - Nenhuma regra de transformação final entra em STTM ou contrato `ODCS v3.2.0` antes de concluir o *profiling* real (`P-01..P-05`) em [ingestao-idempotente.md](../specs/ingestao-idempotente.md).
-- Templates ativos para a Fase 2: [sttm-template.csv](./_templates/sttm-template.csv) e [data-contract-template.yaml](./_templates/data-contract-template.yaml).
+- Após o *profiling*, gere cada par neutro STTM + `ODCS v3.2.0` com `just new contract "<tabela>"`.
 - Rode `just check --strict-prose` para validar links, CSV STTM (12 colunas) e estrutura `ODCS v3.2.0`.

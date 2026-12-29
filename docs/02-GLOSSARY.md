@@ -1,6 +1,6 @@
 # Glossário do Domínio (Linguagem Ubíqua)
 
-<!-- Gate 2 em revisão (Fase 1). Atualize no mesmo commit sempre que uma regra ou nome mudar. -->
+- **Status:** `Rascunho` <!-- Revisar e alinhar após aprovação do Gate 1 e resultados do spike. -->
 
 | Termo | Contexto / Módulo | Definição Clara (1 frase) | Termos a Evitar (Sinônimos / Ambiguidades) |
 | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Roadmap — Story Map e Fatias Verticais
 
-<!-- Gate 3 em revisão (Fase 1). Status vivo das entregas fica nas GitHub Issues após aprovação. -->
+- **Status:** `Rascunho` <!-- Reavaliar após Gate 2 (retirar Spike e Contratos das fatias verticais). -->
 
 ## Espinha Dorsal da Jornada (Backbone)
 

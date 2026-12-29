@@ -1,6 +1,6 @@
 # Arquitetura Macro, Metas de Qualidade e Runbook
 
-<!-- Gate 2 / Gate 5 em revisão (Fase 1). Decisões estruturais detalhadas vivem em ./adr/. -->
+- **Status:** `Rascunho` <!-- Revisar após aprovação do Gate 1 e spike real nos portais. -->
 
 ## Diagrama de Contexto e Módulos
 
@@ -22,8 +22,8 @@ flowchart LR
 | Origem → Destino | Direção | Modo | Tipo de Contrato | Link / Local do Contrato |
 | --- | --- | --- | --- | --- |
 | Usuário → CLI `src/ingestion` | Entrada | Flags (`argparse`) | Exit codes (`0`, `1`, `2`) + `--help` | Planejado na Fase 2 ([ingestao-idempotente.md](./specs/ingestao-idempotente.md)) |
-| ONS / CCEE / ANEEL → `src/ingestion` | Entrada | Lote HTTP (`https`) | `ODCS v3.2.0` *(template ativo até o spike)* | [data-contract-template.yaml](./data/_templates/data-contract-template.yaml) |
-| `src/ingestion` → `dbt-duckdb` | Interna | Arquivos locais + `manifest.jsonl` | Esquema `STTM` + `SHA-256` local | [bus-matrix.md](./data/bus-matrix.md) e [sttm-template.csv](./data/_templates/sttm-template.csv) |
+| ONS / CCEE / ANEEL → `src/ingestion` | Entrada | Lote HTTP (`https`) | `ODCS v3.2.0` *(gerar via `just new contract` após spike)* | [bus-matrix.md](./data/bus-matrix.md) |
+| `src/ingestion` → `dbt-duckdb` | Interna | Arquivos locais + `manifest.jsonl` | Esquema `STTM` + `SHA-256` local | [bus-matrix.md](./data/bus-matrix.md) |
 | `dbt-duckdb` → `analysis/` | Saída | SQL em `DuckDB` | Tabelas analíticas testadas (`dbt test`) | Planejado na Fase 2 (`marts/`) |
 
 ## Requisitos Não Funcionais de Sobrevivência (RNFs)
