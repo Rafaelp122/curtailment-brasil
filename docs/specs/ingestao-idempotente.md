@@ -4,7 +4,7 @@
 
 ## Objetivo da Fatia
 
-- **Issue:** _a criar após aprovação do Gate 3_
+- **Issue:** [#1](https://github.com/Rafaelp122/curtailment-brasil/issues/1)
 - **Resumo:** coletar de forma segura, idempotente e auditável os 2 portais públicos da v1 (`ONS S3`: `restricao_coff_eolica_tm` e `restricao_coff_fotovoltaica_tm`; `CCEE CKAN`: `pld_horario`), registrando `SHA-256` local em `manifest.jsonl` e revisões retroativas em `audit_revisions`, usando apenas `httpx` e `tenacity` em `src/ingestion/` (validação estrutural via `DuckDB`).
 - **Glossário afetado:** `Portal`, `Pacote`, `Recurso`, `Competência`, `Manifest`, `Revisão Retroativa`, `Quarentena` (ver [02-GLOSSARY.md](../02-GLOSSARY.md)).
 
