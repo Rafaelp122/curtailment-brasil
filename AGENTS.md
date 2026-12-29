@@ -7,7 +7,7 @@
 
 - **Nome:** `curtailment-brasil`
 - **Cliente externo?** `não`
-- **Stack principal:** `Python 3.12 (planejado: uv, httpx, tenacity, Polars/PyArrow), DuckDB, dbt-duckdb, SQLFluff, pytest`
+- **Stack principal:** `Python 3.12 (uv, httpx, tenacity), DuckDB, dbt-duckdb, SQLFluff, pytest`
 - **Comandos principais:** `just status`, `just check --strict-prose`, `just kit-test` *(adicionar `just verify` quando houver código)*
 
 ## Fonte da Verdade (Docs-as-Code sob demanda)
@@ -28,7 +28,7 @@ Antes de implementar feature nova, mudar regra de negócio ou decisão arquitetu
 ## Regras Obrigatórias para Agentes
 
 1. **Uma etapa por turno (*hard stop*):** respeite `Status: Aprovado` antes de avançar `domain`/`roadmap`; nunca passe `--force` sem consentimento explícito.
-2. **Zero invenção:** nunca invente baselines, nomes de coluna ou métricas; trate o PDF em `referencias/` como hipótese a validar no *spike* e marque lacunas como `[ABERTO]`.
+2. **Zero invenção:** nunca invente baselines, nomes de coluna ou métricas; baseie decisões em evidências versionadas (ex.: `docs/spikes/`) e marque lacunas como `[ABERTO]`.
 3. **Respeite `Non-Goals`:** se um pedido contrariar *Fora da v1* em [docs/01-VISION.md](./docs/01-VISION.md), pare e confirme.
 4. **Linguagem Ubíqua e escrita verificável:** siga [docs/02-GLOSSARY.md](./docs/02-GLOSSARY.md), evite termos vagos, quebre `e/ou` e nomeie o sujeito.
 5. **ADRs são *append-only*:** nunca apague ou reescreva ADR `Accepted` — marque `Superseded by NNNN` e crie outro.
@@ -40,7 +40,7 @@ Antes de implementar feature nova, mudar regra de negócio ou decisão arquitetu
 - **Fronteiras:** ingestão em `src/ingestion/` (plana, sem `adapters/` nem `StateStoreProtocol`); transformações analíticas Silver→Gold ficam em `dbt-duckdb` (`SQLFluff` no CI) com `dbt snapshot` (SCD2) sobre paramétricas e revisões.
 - **Destino primeiro:** nenhuma coluna entra nas marts finais sem constar no STTM e em contrato `ODCS v3.2.0` (`docs/data/contracts/*.odcs.yaml`).
 - **Segurança e rede:** apenas `https` em hosts allowlisted (validação em todo redirect), teto de bytes em streaming, rejeição de HTML 200 e zero segredos em logs ou repo.
-- **Dados e precisão:** proibido commitar dumps brutos, PDFs (`referencias/`) ou PII; valores financeiros em `DECIMAL` (ou tolerância explícita `rtol`/`atol` em `COVAR_POP`); `ETag` apenas como gatilho e `SHA-256` local como identidade imutável.
+- **Dados e precisão:** relatórios de *spike* são versionados em `docs/spikes/`; dados brutos ficam em `data/` fora do Git; proibido commitar dumps brutos ou PII; valores financeiros em `DECIMAL` (ou tolerância explícita `rtol`/`atol` em `COVAR_POP`); `ETag` apenas como gatilho e `SHA-256` local como identidade imutável.
 - **Confirmação obrigatória:** adicionar dependência nova, alterar grão ou fórmula regulatória, ou criar custo em cloud.
 - **Verificação:** antes de avançar etapa ou fechar PR, rodar `just kit-test`, `just status` e `just check --strict-prose` (somar `ruff`, `basedpyright`, `pytest`, `sqlfluff`, `dbt build` e `--strict-open` quando aplicável).
 

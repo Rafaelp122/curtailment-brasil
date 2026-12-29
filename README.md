@@ -2,7 +2,7 @@
 
 *Open Data Product* para mensurar em base horária o impacto físico e financeiro do *curtailment* (`constrained-off`) renovável no Brasil — um caso real de **precificação dinâmica sob restrição de capacidade** ancorado em dados abertos oficiais (**ONS**, **CCEE** e **ANEEL**).
 
-> **Status atual:** **Gate 1 (`docs/01-VISION.md`) em revisão (`Rascunho`).** Repositório migrado para `solo-spec-kit` v0.5.1. O PDF de pesquisa preliminar foi movido para `referencias/` (fora do Git) e será auditado por *spike* real antes de congelar contratos, ADRs e código.
+> **Status atual:** **Gate 1 (`docs/01-VISION.md`) aprovado; spike real concluída e versionada em [docs/spikes/2026-12-28-ons-ccee-profiling.md](./docs/spikes/2026-12-28-ons-ccee-profiling.md); Gate 2 em revisão.** Repositório gerido com `solo-spec-kit` v0.5.1 e execução prevista em GitHub Actions + GitHub Releases.
 
 ## Documentação (`solo-spec-kit` v0.5.1)
 
