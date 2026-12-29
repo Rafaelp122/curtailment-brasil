@@ -1,0 +1,74 @@
+"""Armazenamento atômico, validação via DuckDB e quarentena."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+from ingestion.config import DatasetSpec
+from ingestion.http import InvalidPayloadError, SecurityValidationError
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationResult:
+    row_count: int
+    schema_hash: str
+
+
+def resolve_safe_path(base_dir: Path, *parts: str) -> Path:
+    base = base_dir.resolve()
+    candidate = (base.joinpath(*parts)).resolve()
+    if not candidate.is_relative_to(base):
+        raise SecurityValidationError(f"Path traversal bloqueado: {parts}")
+    return candidate
+
+
+def validate_with_duckdb(file_path: Path, spec: DatasetSpec) -> ValidationResult:
+    import duckdb  # dependência opcional [analytics] — mantém [project].dependencies enxuto
+
+    con = duckdb.connect()
+    try:
+        escaped = str(file_path).replace("'", "''")
+        if spec.file_format == "parquet":
+            reader = f"read_parquet('{escaped}')"
+        else:
+            reader = f"read_csv('{escaped}', delim=';', header=true, all_varchar=true)"
+        schema_rows = con.execute(f"DESCRIBE SELECT * FROM {reader}").fetchall()
+        actual_cols = [str(row[0]) for row in schema_rows]
+        if set(actual_cols) != set(spec.allowlist_columns) or len(actual_cols) != len(
+            spec.allowlist_columns
+        ):
+            raise InvalidPayloadError(
+                f"Schema fora da allowlist em {spec.name}: "
+                f"extras={sorted(set(actual_cols) - set(spec.allowlist_columns))}, "
+                f"ausentes={sorted(set(spec.allowlist_columns) - set(actual_cols))}"
+            )
+        count_row = con.execute(f"SELECT COUNT(*) FROM {reader}").fetchone()
+        row_count = int(count_row[0]) if count_row else 0
+        if row_count <= 0:
+            raise InvalidPayloadError(f"Arquivo vazio (0 linhas) em {spec.name}")
+        canonical = sorted((str(r[0]), str(r[1])) for r in schema_rows)
+        schema_hash = hashlib.sha256(repr(canonical).encode("utf-8")).hexdigest()
+        return ValidationResult(row_count=row_count, schema_hash=schema_hash)
+    except InvalidPayloadError:
+        raise
+    except Exception as exc:
+        raise InvalidPayloadError(f"Falha ao validar {file_path.name}: {exc}") from exc
+    finally:
+        con.close()
+
+
+def quarantine_file(tmp_path: Path, quarantine_dir: Path, source: str, competencia: str) -> Path:
+    dest = resolve_safe_path(quarantine_dir, source, f"{competencia}-{tmp_path.name}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if tmp_path.exists():
+        shutil.move(str(tmp_path), str(dest))
+    return dest
+
+
+def atomic_replace(tmp_path: Path, final_path: Path) -> None:
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(tmp_path, final_path)

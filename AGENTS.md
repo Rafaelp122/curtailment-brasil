@@ -8,7 +8,7 @@
 - **Nome:** `curtailment-brasil`
 - **Cliente externo?** `não`
 - **Stack principal:** `Python 3.12 (uv, httpx, tenacity), DuckDB, dbt-duckdb, SQLFluff, pytest`
-- **Comandos principais:** `just status`, `just check --strict-prose`, `just kit-test` *(adicionar `just verify` quando houver código)*
+- **Comandos principais:** `just status`, `just verify`, `just check --strict-prose`, `just kit-test`
 
 ## Fonte da Verdade (Docs-as-Code sob demanda)
 
