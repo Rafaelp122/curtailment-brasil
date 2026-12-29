@@ -1,29 +1,30 @@
 # curtailment-brasil
 
-Projeto ponta a ponta de Engenharia de Dados para mensurar e explicar o *curtailment* (`constrained-off`) de geração renovável (eólica e solar) no Brasil cruzando dados abertos de **ONS**, **CCEE** e **ANEEL**.
+*Open Data Product* para mensurar em base horária o impacto físico e financeiro do *curtailment* (`constrained-off`) renovável no Brasil — um caso real de **precificação dinâmica sob restrição de capacidade** ancorado em dados abertos oficiais (**ONS**, **CCEE** e **ANEEL**).
 
-> **Status atual:** **Fase 1 (revisão de motivações e requisitos).** Nenhum código de pipeline foi implementado ainda — todos os ADRs permanecem como `Proposed` aguardando validação e o *spike* técnico nos portais reais (Fase 2).
+> **Status atual:** **Gates 1, 2 e 3 aprovados; Fatia 1 (`src/ingestion/`) em implementação.** Spike real versionada em [docs/spikes/2026-12-28-ons-ccee-profiling.md](./docs/spikes/2026-12-28-ons-ccee-profiling.md); execução oficial prevista em GitHub Actions + GitHub Releases.
 
-## Documentação Base (`solo-spec-kit`)
+## Documentação (`solo-spec-kit` v0.5.1)
 
 | Arquivo | Papel |
 | --- | --- |
-| [AGENTS.md](./AGENTS.md) | Regras e guardrails sempre ativos para agentes de IA |
-| [PLAYBOOK.md](./PLAYBOOK.md) | Guia enxuto das 6 etapas e cola de comandos |
-| [docs/01-VISION.md](./docs/01-VISION.md) | Problema, métricas de sucesso, **Non-Goals** e restrições |
-| [docs/02-GLOSSARY.md](./docs/02-GLOSSARY.md) | Linguagem Ubíqua e colisões semânticas do setor elétrico |
-| [docs/03-ROADMAP.md](./docs/03-ROADMAP.md) | Espinha dorsal, linha de corte do MVP e Icebox |
-| [docs/04-ARCHITECTURE.md](./docs/04-ARCHITECTURE.md) | Diagrama Mermaid, fronteiras, RNFs e Runbook mínimo |
-| [docs/adr/README.md](./docs/adr/README.md) | Decisões arquiteturais (`Proposed` até validação) |
-| [docs/data/bus-matrix.md](./docs/data/bus-matrix.md) | Matriz Bus, grãos nativos e catálogo de KPIs |
-| [docs/specs/ingestao-idempotente.md](./docs/specs/ingestao-idempotente.md) | Spec EARS + Gherkin da ingestão e perguntas abertas (`P-01..P-05`) |
-| [checklists/quality-gates.md](./checklists/quality-gates.md) | Critérios binários dos Gates 1 a 6 |
+| [AGENTS.md](./AGENTS.md) | Regras, *hard stop* e 6 guardrails sempre ativos |
+| [PLAYBOOK.md](./PLAYBOOK.md) | Guia enxuto das 6 etapas e referências |
+| [docs/01-VISION.md](./docs/01-VISION.md) | **Gate 1 (`Rascunho`)** — problema, motivações, metas, **Non-Goals** e riscos |
+| [docs/02-GLOSSARY.md](./docs/02-GLOSSARY.md) | Linguagem Ubíqua *(a revisar após Gate 1 e spike)* |
+| [docs/03-ROADMAP.md](./docs/03-ROADMAP.md) | Espinha dorsal, MVP e Icebox *(a revisar após Gate 2)* |
+| [docs/04-ARCHITECTURE.md](./docs/04-ARCHITECTURE.md) | Arquitetura, RNFs e Runbook *(a revisar após spike)* |
+| [docs/adr/README.md](./docs/adr/README.md) | Decisões `0001` e `0002` (`Proposed` até validação do spike) |
+| [docs/data/bus-matrix.md](./docs/data/bus-matrix.md) | Matriz Bus e catálogo preliminar de KPIs |
+| [docs/specs/ingestao-idempotente.md](./docs/specs/ingestao-idempotente.md) | Spec EARS/Gherkin e perguntas abertas (`P-01..P-05`) |
+| [checklists/quality-gates.md](./checklists/quality-gates.md) | Guia binário dos Gates 1–6, EARS, redação e INVEST |
 
-## Verificação Local (Fase 1)
+## Verificação Local
 
 ```bash
-just test                    # suíte unittest do solo_kit (stdlib pura)
-just check --strict-prose    # valida links, âncoras, ausência de 'e/ou', ADRs, STTM e ODCS básico
+just status                  # etapas, ADRs, perguntas P-XX, [ABERTO] e contratos
+just kit-test                # testes do utilitário solo_kit (stdlib pura)
+just check --strict-prose    # valida links, âncoras, ausência de 'e/ou', ADRs, STTM e ODCS
 ```
 
 ## Licença

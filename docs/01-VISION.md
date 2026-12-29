@@ -1,66 +1,71 @@
-# Visão do Projeto
+# Visão do Projeto — Monitor de Impacto Horário do Curtailment no SEB
 
-<!-- Gate 1 em revisão (Fase 1). Nenhuma linha de código de pipeline existe ainda. -->
+- **Status:** `Aprovado` <!-- Gate 1 aprovado em 2026-12-28 após revisão de domínio (PAR, escopo e critérios de sucesso). -->
+
+<!-- Gate 1 puro (solo-spec-kit v0.5): foco no problema, valor, metas e Non-Goals — sem detalhes prematuros de stack, tabelas ou regras de código. -->
 
 ## Problema e Contexto
 
-- **Dor atual:** projetos de portfólio em Engenharia de Dados frequentemente usam datasets sintéticos ou limpos demais e ignoram problemas reais de ingestão e modelagem do setor elétrico brasileiro (arquivos Parquet no S3 com `ETag` multipart, CSVs em `latin1` com ponto e vírgula, `ceg` nulo em conjuntos, resolução semi-horária vs horária e snapshots sem histórico retroativo).
-- **Impacto se nada for feito:** quem estuda Engenharia de Dados investe semanas em *wrappers* genéricos de API sem demonstrar SQL analítico, modelagem dimensional Kimball, testes de reconciliação nem resultado de negócio compreensível em menos de 1 minuto.
-- **Evidência / origem da ideia:** avaliação comparativa realizada antes do bootstrap frente ao pacote `dados-abertos-setor-eletrico` (`diegonerii`, que já pagina e expõe métodos assíncronos em `pandas`), à demanda recorrente de vagas brasileiras por `dbt` + SQL + qualidade de dados e à relevância financeira do *curtailment* (`constrained-off`) de renováveis no Brasil (REN ANEEL nº 1.030/2022 e nº 1.073/2023).
+- **Dor atual (Negócio):** entre 2023 e 2026, o *curtailment* (`constrained-off`) renovável no Sistema Interligado Nacional saltou para a faixa de **30 a 39 TWh/ano** (levantamentos públicos de 2025–2026, a confirmar na fonte primária) e passou a ser majoritariamente causado por Razão Energética (`ENE`, ~71% em 2026). Com o *spread* intradiário do PLD no SE/CO ampliado para cerca de **R$ 226/MWh** em 2026 e piso de **R$ 57,31/MWh**, avaliar cortes por médias ou taxas planas distorce o impacto financeiro em sinais opostos (superestima perdas solares concentradas no vale do meio-dia e subestima perdas eólicas na ponta noturna) e mistura causas operativas com regimes de risco distintos (`ENE`, `CNF`, `REL`, `PAR`).
+- **Dor atual (Dados abertos e transparência):** quem consulta os portais públicos diretamente enfrenta início assimétrico das séries (eólica desde out/2021; solar desde abr/2024), mudanças de layout, semântica distinta entre ausência de restrição e corte total, blocos semi-horários (30 min) diante de preços horários (1 h) e revisões retroativas silenciosas no histórico publicado.
+- **Impacto se nada for feito:** decisões de análise e projetos de portfólio continuam apoiados em médias distorcidas, datasets sintéticos ou caixas-pretas não auditáveis que falham em responder quanto foi perdido, quando foi perdido e quão confiável é o dado base.
+- **Evidência / origem da ideia:** pesquisa regulatória e de mercado realizada em dezembro de 2026 (auditada na spike real de `2026-12-28`, registrada em [docs/spikes/2026-12-28-ons-ccee-profiling.md](./spikes/2026-12-28-ons-ccee-profiling.md)) combinada à necessidade de um **Produto de Dados Aberto** transferível para além do setor elétrico — ilustrando **precificação dinâmica sob restrição de capacidade**.
 
 ## Usuário / Público-Alvo
 
-- **Usuário principal:** recrutadores técnicos, *hiring managers* e engenheiros de dados brasileiros avaliando um projeto ponta a ponta de portfólio em Engenharia de Dados.
-- **Usuários secundários:** analistas do setor elétrico interessados em consultar estimativas auditáveis de energia cortada por submercado e por razão de restrição, além do próprio autor como laboratório prático de `DuckDB`, `dbt-duckdb` e `ODCS v3.2.0`.
+- **Usuário principal:** recrutadores técnicos, engenheiros de dados e lideranças técnicas avaliando um projeto ponta a ponta de portfólio em Engenharia de Dados com impacto direto no caixa.
+- **Usuários secundários:** analistas do mercado de energia, investidores e pesquisadores que precisam de séries horárias auditáveis e reproduzíveis do *curtailment* no Brasil.
 
 ## Critérios de Sucesso Mensuráveis
 
 | Métrica | Situação Atual (Baseline) | Meta da v1 | Prazo / Como Medir |
 | --- | --- | --- | --- |
-| Bytes rebaixados em reexecução idempotente | Baixa 100% dos arquivos em cada execução | `0` bytes promovidos quando o `SHA-256` local não mudou | Log do `manifest.jsonl` em 2 execuções consecutivas |
-| Reconciliação de `corte_mwh` nos joins dimensionais | Não verificado (risco de perda silenciosa em `ceg` nulo) | Diferença `≤ 0,001 MWh` entre `int_coff_semi_horario` e `mart_curtailment_mensal` | Teste singular `dbt` rodando em CI |
-| Tempo de setup e suíte offline | N/A (repositório em Fase 1) | Setup local em até 10 min e `just verify` offline em até 60 s | Execução limpa em CI (GitHub Actions) |
+| Reprodutibilidade ponta a ponta | Inexistente (projeto novo) | `1` comando reproduz extração, transformação e geração do snapshot tratado sem credenciais privadas | Execução limpa documentada na entrega da v1 |
+| Cobertura analítica da v1 | Inexistente (projeto novo) | Série horária *dual-source* (`abr/2024–dez/2026`) sem lacunas silenciosas nos meses fechados do cruzamento restrição × PLD | Teste automatizado sobre meses fechados publicados |
+| Integridade e conservação numérica | Inexistente (projeto novo) | Conservação física e identidade de covariância verificadas automaticamente com tolerância explícita definida após *profiling* | Suíte automatizada offline rodando em até `60 s` no CI |
+| Clareza executiva e auditabilidade | Inexistente (projeto novo) | Leitura do problema, resultado e tese transferível em até `60 s` no `README.md` + snapshot tratado publicado por data de extração | Revisão humana + release versionada no GitHub |
 
 ## Non-Goals (Fora da v1)
 
-- [ ] Integração com sistemas restritos ou autenticados (`SCDE`, `CliqCCEE`, `InfoMercado`, `SINtegre`, `BBCE`).
-- [ ] Backfill retroativo do cadastro `SIGA` da ANEEL (a fonte publica apenas o snapshot atual; `SCD Tipo 2` vale apenas de `T0` em diante).
-- [ ] Alocação nodal do `PLD` por usina como fato físico ou cálculo do ressarcimento oficial liquidado pela `CCEE` (o projeto entrega estimativa bruta valorada ao `PLD` do submercado).
-- [ ] Séries históricas anteriores a 2021 (quando o `PLD` era semanal por patamar, não horário).
-- [ ] Biblioteca genérica publicada no PyPI cobrindo todo o catálogo CKAN de ONS, CCEE e ANEEL.
-- [ ] Provisionamento em cloud (`GCP`/Terraform), `PySpark`, orquestrador (`Airflow`/`Dagster`) e streaming (`Kafka`) dentro da v1.
+- [ ] Previsão estatística ou *Machine Learning* (*forecasting* de cortes futuros).
+- [ ] Replicação dos modelos oficiais de despacho ou formação de preço do setor elétrico.
+- [ ] Contabilização individual oficial da `CCEE`, medições individuais de faturamento ou receita de contratos bilaterais privados.
+- [ ] Bases complementares de geração total, cadastro de outorgas e detalhamento individual por usina dentro da v1.
+- [ ] Matriz de sensibilidade (`5%–30%`), Preço/Fator de Captura (Potencial vs. Verificado) e índice de severidade de domingo (movidos para v1.1/v2).
+- [ ] Proxies jurídicos de ressarcimento do Regime 1 (franquia em minutos), Regime 2 retroativo com IPCA e simulação de barra infinita da NT nº 183/2026 (movidos para v1.1/v2).
+- [ ] Dashboard web interativo, bot agendado de alerta via Issue sobre revisões retroativas (candidato a v1.1), processamento distribuído em cluster e *streaming* em tempo real.
 
 ## Restrições Solo
 
-- **Orçamento mensal máximo (infra e APIs):** `R$ 0/mês` (execução 100% local e GitHub Actions público, sem cartão de crédito).
-- **Tempo disponível por semana / manutenção tolerada:** ritmo solo de 3 a 4 semanas para a v1, mantendo o núcleo de ingestão com menos de 400 linhas para retomada após 90 dias.
-- **Prazo-alvo da primeira entrega utilizável:** v1 publicada com gráfico de *curtailment* em MWh e reais, contratos `ODCS v3.2.0` e CI verde após aprovação da Fase 1.
-- **Restrições técnicas e legais:** licença MIT; apenas dados públicos abertos; nenhuma dependência obrigatória de `pandas`, `polars` ou `pyarrow` no núcleo `src/ingestion/`; zero dados pessoais (PII) ou dumps brutos no repositório Git.
+- **Orçamento mensal máximo (infra e APIs):** `R$ 0/mês` (execução local + GitHub público/Releases, sem cartão de crédito).
+- **Tempo disponível por semana / manutenção tolerada:** ritmo flexível por sessões em lote (sem carga fixa semanal obrigatória); manutenção sob demanda após publicação (`0 h/semana` obrigatórias).
+- **Prazo-alvo da primeira entrega utilizável:** v1 publicada em incrementos curtos após validação dos dados primários (*spike*), fechamento de Gates 2–3 e conclusão das fatias verticais.
+- **Restrições técnicas e legais:** licença MIT; 100% ancorado em dados públicos oficiais (`ONS`, `CCEE` e limites públicos anuais de PLD da `ANEEL`); nenhuma credencial restrita nem dados pessoais (PII) ou dumps brutos no histórico Git.
 
 ---
 
-## Aprofundamento *(em revisão)*
+## Aprofundamento *(resumo executivo)*
 
 ### Matriz É / Não É / Faz / Não Faz
 
 | **É** | **Não É** |
 | --- | --- |
-| Um pipeline analítico ponta a ponta focado em *curtailment* renovável (`ONS` + `CCEE` + `ANEEL`) | Um *wrapper* genérico em Python para todos os datasets CKAN do setor elétrico |
-| Um projeto de portfólio com contratos `ODCS v3.2.0`, testes de reconciliação e explicitação de limitações | Uma apuração contábil oficial de ressarcimento `ESS` da `CCEE` |
+| Um *Open Data Product* horário focado em *curtailment* renovável (`EOL` e `UFV`) e erro de agregação preço × volume | Um relatório acadêmico sobre regulação nem um *wrapper* genérico de portais públicos |
+| Uma demonstração transferível de precificação dinâmica sob restrição de capacidade | Uma apuração contábil oficial de ressarcimento `ESS` da `CCEE` |
 
 | **Faz** | **Não Faz** |
 | --- | --- |
-| Calcula `corte_mwh`, percentual de corte e estimativa bruta em `R$` por submercado e por `cod_razaorestricao` | Não atribui `PLD` individual por usina nem oculta registros com `ceg` nulo |
-| Reexecuta cargas com `SHA-256` local, validação de conteúdo e quarentena | Não depende de `ETag` do S3 como prova única de integridade |
+| Quantifica perda física e exposição marginal horária ao PLD por fonte, subsistema e razão (`ENE`, `CNF`, `REL`, `PAR`) | Não atribui PLD nodal por usina nem trata médias como equivalentes ao perfil horário |
+| Versiona snapshots tratados por data de extração para permitir auditar revisões retroativas entre cargas | Não mistura contexto apenas eólico (out/2021–mar/2024) nas médias consolidadas *dual-source* (abr/2024–dez/2026) |
 
-### Riscos e Premissas
+### Riscos e Premissas *(a validar no Spike real pós-Gate 1)*
 
 | Tipo | Descrição | Mais arriscada? | Validação / Ação |
 | --- | --- | :---: | --- |
-| Premissa | `Restricoes_coff_*` é semi-horário (30 min) e exige fator `0,5` para converter `MWmed` em `MWh` | [x] | Confirmar no *spike* da Fase 2 (`P-02`) |
-| Risco | `Conjunto de Usinas`, Tipo III e `MMGD` em `geracao_usina_2_ho` chegam com `ceg` nulo ou `'-'` | [x] | Quantificar no *spike* (`P-03`) e usar `sk_ponto_geracao` com `LEFT JOIN` |
-| Premissa | `val_geracaoreferenciafinal` cobre todos os intervalos restritos e diverge apenas quando há ajuste regulatório | [ ] | Medir taxa de nulos no *spike* (`P-02`) e manter coluna de auditoria com `val_geracaoreferencia` |
-| Risco | `HEAD`, `ETag` e `Last-Modified` variam entre S3 do ONS, `pda-download.ccee.org.br` e ANEEL | [ ] | Testar cabeçalhos reais no *spike* (`P-01`) e ancorar idempotência em `SHA-256` local |
-| Risco | Portais governamentais retornam HTTP `200` com HTML de erro ou rotacionam UUIDs CKAN | [ ] | Especificar detecção anti-HTML e descoberta por slug na spec de ingestão |
+| Premissa | Os arquivos públicos mensais do ONS contêm coluna final de energia não realizada (além dos campos de minutos por motivo, informativos para a v1.1) | [x] | Confirmar schema real em 6 meses representativos no *spike* (`P-02`) |
+| Risco | A pesquisa preliminar (PDF local) contém inconsistências internas e números de terceiros sobre revisão retroativa em 23/12/2026 | [x] | Auditar datas de modificação e metadados diretamente na origem (`P-01`) |
+| Premissa | A base principal de restrições cobre todos os parques e todas as 48 meias-horas do dia (permitindo calcular taxa sobre potencial sem base extra) | [x] | Comparar cobertura mensal no *spike* (`P-03`) |
+| Risco | Defasagem de publicação mensal do preço frente à base diária de restrições e variação de convenção de hora (`0..23` vs `1..24`) | [ ] | Medir no *spike* (`P-04`) |
+| Risco | Ausência de restrição vs comando de corte total e presença de restrições de Parecer de Acesso (`PAR`) geram ambiguidade na classificação de intervalo restrito | [ ] | Construir matriz `2×2` de nulidade no *spike* (`P-02`) |
 
 <!-- Gate 1: ../checklists/quality-gates.md#gate-1--enquadramento -->

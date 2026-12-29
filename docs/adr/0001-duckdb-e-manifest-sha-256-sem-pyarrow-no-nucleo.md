@@ -1,33 +1,42 @@
 # 0001 — DuckDB e manifest SHA-256 sem pyarrow no núcleo
 
-- **Status:** `Proposed`
-- **Data:** 2026-12-26
+- **Status:** `Accepted`
+- **Data:** 2026-12-28 *(revisado pós-spike; criação original em 2026-12-26)*
 
 ## Contexto e Problema
 
-Os portais do setor elétrico combinam arquivos Parquet no S3 do ONS (com `ETag` multipart `-N`, que não corresponde ao MD5 puro do arquivo) e CSVs brasileiros em `latin1` com separador `;` e vírgula decimal (`CCEE` e `ANEEL`). Precisamos manter o núcleo `src/ingestion/` enxuto (`RNF-05`), garantir idempotência real entre execuções e evitar dependências pesadas duplicadas apenas para converter ou validar arquivos.
+A spike real de `2026-12-28` ([2026-12-28-ons-ccee-profiling.md](../spikes/2026-12-28-ons-ccee-profiling.md)) confirmou duas fontes públicas com comportamentos HTTP e formatos distintos:
+
+- **ONS S3 (`ons-aws-prod-opendata`):** arquivos Parquet mensais (`210,1 MB` EOL + `38,0 MB` UFV) com suporte a `HEAD` (`200`), `If-None-Match` (`304`) e **`6/63` `ETag` multipart** (`<md5>-2`) no eólico — o `ETag` não equivale ao MD5 do conteúdo. Além disso, `60/60` EOL e `30/30` UFV até `2026-09` exibiram `LastModified = 2026-12-23`.
+- **CCEE (`pda-download.ccee.org.br`):** arquivos CSV anuais (`1,02 MB` a `1,31 MB`) em **`utf-8`**, separador `;` e decimal **ponto** (`.`). O servidor responde **`HTTP 405` a `HEAD`** e o metadado `last_modified` do CKAN está defasado (`2026-06-09` em `pld_horario_2026`, embora o arquivo contenha dados até `2026-12-29`).
+
+Precisamos manter `src/ingestion/` enxuto (`RNF-05`), garantir detecção confiável de revisões retroativas e evitar dependências duplicadas (`pandas`, `polars`, `pyarrow`) apenas para ler Parquet ou CSV.
 
 ## Motivadores (Decision Drivers)
 
-- `RNF-01` (Custo `R$ 0/mês`), `RNF-03` (Confiabilidade / idempotência / quarentena) e `RNF-05` (Manutenção) em [04-ARCHITECTURE.md](../04-ARCHITECTURE.md).
-- Guardrail de `AGENTS.md`: núcleo plano sem `pyarrow`, `pandas` nem `polars` obrigatórios e sem `StateStoreProtocol`.
+- `RNF-01` (Custo `R$ 0/mês`), `RNF-03` (Confiabilidade, idempotência, quarentena) e `RNF-05` (Manutenção) em [04-ARCHITECTURE.md](../04-ARCHITECTURE.md).
+- Guardrail de `AGENTS.md`: núcleo plano sem `pandas`, `polars` ou `pyarrow` diretos em `[project].dependencies`, sem `adapters/` e sem `StateStoreProtocol`.
 
 ## Opções Consideradas
 
-- **Opção A (proposta):** `src/ingestion/` usa apenas `httpx` + `tenacity` + `manifest.jsonl` append-only com `SHA-256` local calculado no stream; o `DuckDB` (já presente na camada analítica) valida CSV/Parquet nativamente e faz toda a leitura *Medallion* via `dbt-duckdb`.
-- **Opção B:** `pyarrow` ou `pandas` obrigatórios no núcleo Python, persistência em `SQLite` e `JSON` em paralelo e comparação de `ETag` HTTP como critério principal de skip.
+- **Opção A (proposta):** `src/ingestion/` declara apenas `httpx` e `tenacity` + `manifest.jsonl` append-only com `SHA-256` local calculado no stream. No **ONS S3**, `HEAD` (`ETag` + `LastModified`) atua apenas como gatilho barato para evitar rebaixar `248 MB` inalterados; quando o download ocorre, `SHA-256` define a identidade real e detecta revisões (`audit_revisions`). Na **CCEE**, a ingestão ignora `HEAD` (`405`) e `last_modified` do CKAN, executa `GET` direto dos CSVs anuais (~`1 MB`) e compara `SHA-256` local. O **`DuckDB`** (usado por `dbt-duckdb` na camada Silver→Gold) valida Parquet e CSV nativamente, com `SQLFluff` no CI e `dbt snapshot` (`SCD Tipo 2`) sobre parâmetros ANEEL e revisões.
+- **Opção B:** tornar `pyarrow`, `pandas` ou `polars` obrigatórios no núcleo Python, persistir estado em `SQLite` e `JSON` simultaneamente e usar `ETag` HTTP ou `last_modified` do CKAN como critério único de skip em ambas as fontes.
 
 ## Decisão e Justificativa
 
-Propomos **Opção A**, porque elimina `pyarrow`/`pandas`/`polars` do núcleo de ingestão, substitui dois armazenamentos redundantes (`SQLite` + `JSON`) por um único log imutável (`manifest.jsonl`) que acumula estado e linhagem, e evita falsos positivos ou negativos causados por `ETag` multipart no S3 ou por proxies da CCEE e ANEEL.
+Propomos **Opção A**, porque:
+
+1. Elimina `pandas`, `polars` e `pyarrow` como dependências diretas de ingestão e análise — `DuckDB` lê Parquet e CSV (`utf-8`, `;`, decimal `.`) nativamente e executa `dbt-duckdb` no mesmo motor.
+2. Evita falsos skips na CCEE (onde `last_modified` do CKAN mentiu em 6 meses) e falsos conflitos no ONS (onde `ETag` multipart `-2` não corresponde a hash puro).
+3. Substitui dois stores redundantes (`SQLite` + `JSON`) por um único log append-only (`manifest.jsonl`) com trilha de auditoria e detecção de revisões (`audit_revisions`).
 
 ## Consequências
 
-- **Boas:** menos dependências em `src/ingestion/`, auditoria natural por linha no `manifest.jsonl`, leitura nativa de `;` / `latin1` / vírgula decimal e Parquet no `DuckDB`.
-- **Ruins / Trade-offs:** para validar conteúdo baixado em `storage.py`, o extra `[analytics]` (`duckdb`) precisa estar instalado; `manifest.jsonl` não é indicado para escrita concorrente (mitigado por concorrência `1` na v1); eventual reuso como biblioteca leve fora deste repo exigirá manter a validação desacoplada do runner `dbt`.
+- **Boas:** menor superfície de dependências diretas; funciona em runner efêmero do GitHub Actions carregando apenas `manifest.jsonl` da Release anterior; reexecução no ONS evita transferir `248 MB` via `HEAD`/`304`; CCEE captura atualizações diárias com ~`1 MB` por ano; trilha imutável de `SHA-256`.
+- **Ruins / Trade-offs:** `dbt-duckdb` ainda pode trazer dependências transitivas no `uv.lock` (geridas pelo `uv`, nunca importadas por `src/ingestion/`); `manifest.jsonl` exige concorrência `1` na escrita local; validar conteúdo Parquet em `storage.py` requer `duckdb` disponível no ambiente analítico.
 
 ## Como Verificar (Confirmation)
 
-- Inspecionar `[project].dependencies` em `pyproject.toml` (somente `httpx` e `tenacity` na Fase 2).
-- Teste `test_second_sync_same_sha256_skips_download` simulando `ETag` multipart diferente (`abc-2` vs `xyz-3`) com mesmo conteúdo e verificando `status == "skipped"`.
-- Confirmar no *spike* (`P-01`) o comportamento real de `HEAD` e `ETag` nos 3 portais antes de promover este ADR para `Accepted`.
+- Inspecionar `[project].dependencies` em `pyproject.toml`: apenas `httpx` e `tenacity` no núcleo de ingestão (zero `pandas`, `polars` ou `pyarrow` diretos).
+- Teste `test_ons_etag_change_same_sha256_skips_revision`: `ETag` multipart diferente (`abc-2` vs `xyz-3`) com mesmo `SHA-256` não gera revisão espúria em `audit_revisions`.
+- Teste `test_ccee_skips_head_and_detects_change_by_sha256`: garante que a coleta da CCEE nunca dispara `HEAD`, ignora `last_modified` defasado do CKAN e detecta revisão somente quando `SHA-256` muda.

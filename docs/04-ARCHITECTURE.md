@@ -1,50 +1,87 @@
 # Arquitetura Macro, Metas de Qualidade e Runbook
 
-<!-- Gate 2 / Gate 5 em revisão (Fase 1). Decisões estruturais detalhadas vivem em ./adr/. -->
+- **Status:** `Aprovado` <!-- Gate 2 aprovado em 2026-12-28 (GitHub Actions + Releases; pós-spike real). -->
 
 ## Diagrama de Contexto e Módulos
 
+Execução oficial da v1 em **runner efêmero do GitHub Actions** (zero arquivos residuais na máquina local) com publicação na **GitHub Release** (`data-vYYYY-MM-DD`).
+
 ```mermaid
 flowchart LR
-    ONS["Portal ONS (CKAN + S3)"] --> ING["src/ingestion (httpx + tenacity)"]
-    CCEE["Portal CCEE (CKAN + CSV)"] --> ING
-    ANEEL["Portal ANEEL (CKAN + SIGA)"] --> ING
-    ING --> RAW[("data/raw + manifest.jsonl")]
-    ING --> QUAR[("data/quarantine")]
-    RAW --> DBT["DuckDB + dbt-duckdb"]
-    FIX["data/fixtures (CI offline)"] --> DBT
-    DBT --> MART["Marts (Star Schema + SCD2)"]
-    MART --> AN["analysis (SQL avancado + grafico)"]
+    ONS["ONS S3 Público (Parquet / HEAD+ETag)"] --> GHA["GitHub Actions Runner (src/ingestion)"]
+    CCEE["CCEE CKAN + Download (CSV / GET+SHA-256)"] --> GHA
+    PREV["Release anterior (manifest.jsonl)"] --> GHA
+    GHA --> RAW[("Bronze: data/raw + manifest.jsonl + audit_revisions")]
+    GHA --> QUAR[("Artifact de quarentena em falha")]
+    SEED["Seed ANEEL (Limites PLD, Git)"] --> SIL["Silver: DuckDB + dbt (staging + intermediate)"]
+    RAW --> SIL
+    FIX["data/fixtures (CI offline)"] --> SIL
+    SIL --> GOLD["Gold: dbt marts (Fatos + Marts + SCD2)"]
+    GOLD --> REL["GitHub Release (Parquet Gold + manifest + SHA256SUMS)"]
+    REL --> AN["analysis (relatório + README 60s)"]
 ```
+
+### Mapeamento Explícito das Camadas (`Medallion` × `dbt`)
+
+| Camada Medallion | Equivalente no Projeto (`dbt` / Python) | Papel | Contrato / Qualidade |
+| --- | --- | --- | --- |
+| **Bronze (`raw`)** | `src/ingestion/` (`data/raw/` + `manifest.jsonl` + `audit_revisions`) | Cópia fiel das fontes ONS/CCEE, validada por `SHA-256`, segurança HTTP e allowlist `25`/`6`. | `ODCS` + `STTM` (`bronze_manifest`) |
+| **Silver (`staging` + `intermediate`)** | `dbt/models/staging/` (`stg_ons_curtailment`, `stg_ccee_pld_horario`) e `dbt/models/intermediate/` (`int_curtailment_hourly`) | Limpeza, fuso `America/Sao_Paulo`, `SUBMERCADO → N/NE/SE/S`, `is_restricted`, `has_telemetry_gap`, `GNRaf × 0,5`, `SUM()` de `30 min → 1 h` e `LEFT JOIN` com `PLD` (`has_pld`). | Testes `dbt` (sem YAML `ODCS` separado — Opção A) |
+| **Gold (`marts`)** | `dbt/models/marts/` (`gold_curtailment_hourly`, `gold_aggregation_error`) + `dbt/snapshots/` (`SCD2` seed `ANEEL`) | Tabelas finais prontas para consumo analítico e exportação em Parquet na GitHub Release. | `ODCS` + `STTM` (`gold_*`) + testes `dbt` |
+
+## Módulos Internos Previstos (`src/ingestion/` — Escopo S plano)
+
+Sem `adapters/`, sem `RepositoryPort` e sem `StateStoreProtocol`:
+
+| Módulo | Responsabilidade Única |
+| --- | --- |
+| `config.py` | Configuração via variáveis de ambiente, allowlist de hosts e allowlists explícitas de colunas (`25` ONS, `6` CCEE). |
+| `http.py` | Cliente `httpx` com `https` obrigatório, validação de redirect e IP global, `Retry-After` com backoff e jitter, streaming com `max_bytes` e rejeição de HTML `200`. |
+| `manifest.py` | Leitura e escrita append-only de `manifest.jsonl` e detecção de divergência (`audit_revisions`). |
+| `storage.py` | Validação de path (`is_relative_to`), gravação atômica (`.tmp` + `os.replace`), cálculo de `SHA-256` em stream, validação estrutural via `DuckDB` e quarentena. |
+| `sources.py` | Listagem do bucket S3 do ONS (`HEAD` como gatilho via `ETag`/`LastModified`) e resolução do pacote `pld_horario` na CCEE (`GET` direto, ignorando `HEAD 405` e `last_modified` defasado). |
+| `cli.py` | Interface `argparse` (`sync`, `--source`, `--competencia`, `--force-refresh`) com exit codes `0`, `1` e `2`. |
 
 ## Mapa de Fronteiras e Integrações
 
 | Origem → Destino | Direção | Modo | Tipo de Contrato | Link / Local do Contrato |
 | --- | --- | --- | --- | --- |
-| Usuário → CLI `src/ingestion` | Entrada | Flags (`argparse`) | Exit codes (`0`, `1`, `2`) + `--help` | Planejado na Fase 2 ([ingestao-idempotente.md](./specs/ingestao-idempotente.md)) |
-| ONS / CCEE / ANEEL → `src/ingestion` | Entrada | Lote HTTP (`https`) | `ODCS v3.2.0` *(template ativo até o spike)* | [data-contract-template.yaml](./data/_templates/data-contract-template.yaml) |
-| `src/ingestion` → `dbt-duckdb` | Interna | Arquivos locais + `manifest.jsonl` | Esquema `STTM` + `SHA-256` local | [bus-matrix.md](./data/bus-matrix.md) e [sttm-template.csv](./data/_templates/sttm-template.csv) |
-| `dbt-duckdb` → `analysis/` | Saída | SQL em `DuckDB` | Tabelas analíticas testadas (`dbt test`) | Planejado na Fase 2 (`marts/`) |
+| GitHub Actions / Usuário → CLI `src/ingestion` | Entrada | Flags (`argparse`) | Exit codes (`0`, `1`, `2`) + `--help` | Revisar em Gate 3 ([ingestao-idempotente.md](./specs/ingestao-idempotente.md)) |
+| ONS S3 (`ons-aws-prod-opendata.s3.amazonaws.com`) → `src/ingestion` | Entrada | Lote HTTPS (`HEAD` gatilho + `GET` Parquet) | Allowlist explícita de `25` colunas *(gerar `ODCS v3.2.0` no Gate 3)* | [2026-12-28-ons-ccee-profiling.md](./spikes/2026-12-28-ons-ccee-profiling.md) |
+| CCEE (`dadosabertos.ccee.org.br` + `pda-download.ccee.org.br`) → `src/ingestion` | Entrada | Lote HTTPS (`package_show` + `GET` CSV `utf-8`, `;`, `.`) | Allowlist explícita de `6` colunas *(gerar `ODCS v3.2.0` no Gate 3)* | [2026-12-28-ons-ccee-profiling.md](./spikes/2026-12-28-ons-ccee-profiling.md) |
+| Seed ANEEL (`dbt/seeds/`) → `dbt-duckdb` | Interna | CSV versionado no Git | `dbt test` + `dbt snapshot` (`SCD Tipo 2`) | [02-GLOSSARY.md](./02-GLOSSARY.md#referência-regulatória-mínima) |
+| `src/ingestion` → `dbt-duckdb` | Interna | Arquivos no runner + `manifest.jsonl` | Esquema `STTM` + `SHA-256` local | [bus-matrix.md](./data/bus-matrix.md) *(alinhar no Gate 3)* |
+| `dbt-duckdb` → GitHub Releases e `analysis/` | Saída | Parquet Gold + `manifest.jsonl` + `audit_revisions` + `SHA256SUMS.txt` | `dbt test` + `pytest` + `SQLFluff` | [01-VISION.md](./01-VISION.md) |
+
+### Comportamentos Reais Verificados na Spike ([relatório](./spikes/2026-12-28-ons-ccee-profiling.md))
+
+- **ONS S3:** `63` Parquets eólicos (`210,1 MB`, `2021_10`–`2026_12`, `6/63` `ETag` multipart `-2`) e `33` fotovoltaicos (`38,0 MB`, `2024_04`–`2026_12`, `0/33` multipart). `HEAD` retorna `200`, `If-None-Match` retorna `304`, e `LastModified = 2026-12-23` aparece em `60/60` eólicos e `30/30` solares até `2026-09`.
+- **CCEE CKAN:** `HEAD` em `pda-download.ccee.org.br` retorna **`405`**; `last_modified` do CKAN para `pld_horario_2026` marca `2026-06-09` embora o CSV já contenha dados até `2026-12-29` (`34.848` linhas, `1,02 MB`). A ingestão da CCEE ignora `HEAD` e `last_modified` do CKAN e compara `SHA-256` local após `GET`.
+- **Join ONS × CCEE:** `LEFT JOIN` defensivo em `(id_subsistema, data_hora_brt)` (`America/Sao_Paulo`, `CAST(HORA AS INTEGER)` cobrindo `'00'` e `'0'`, `SUBMERCADO` mapeado para `N`/`NE`/`SE`/`S`) com flag `has_pld`; teste singular exige `100%` de cobertura nos meses fechados.
+- **Schema drift e nulos:** allowlist explícita das `25` colunas do ONS (sem `union_by_name=true` cego) e flag `has_telemetry_gap` quando intervalo restrito traz `GNRaf` e `Geração de Referência Final` nulos (`0,43%` a `21,63%` por motivo nas amostras da spike).
 
 ## Requisitos Não Funcionais de Sobrevivência (RNFs)
 
 | ID | Categoria | Condição / Estímulo | Meta Verificável | Como Validar |
 | --- | --- | --- | --- | --- |
-| `RNF-01` | Custo | Execução normal e CI público da v1 | `R$ 0/mês`, zero cartão de crédito vinculado | Inspeção de dependências e workflow GitHub Actions |
-| `RNF-02` | Segurança | URL maliciosa em metadados CKAN, redirect interno ou path traversal | `100%` bloqueado (`https` + allowlist em todo hop + IP global + `is_relative_to`) e zero segredos no repo | Testes unitários com `respx` e `tmp_path` |
-| `RNF-03` | Confiabilidade | HTTP `200` com HTML falso, CSV truncado ou erro de rede transitório | Arquivo inválido movido para `data/quarantine/` preservando a última versão íntegra; retry limitado em `429`/`5xx` com `Retry-After` e jitter | Testes unitários simulando falha e reexecução idempotente |
-| `RNF-04` | Desempenho | Execução da suíte offline e `dbt build` com fixtures | Download em streaming com teto de bytes (`max_bytes`) e `just verify` completo em até `60 s` | Medição local e tempo do job no GitHub Actions |
-| `RNF-05` | Manutenção | Retomada do código após 90 dias sem contexto prévio | Setup local em até `10 min`, núcleo `src/ingestion/` plano com menos de `400` linhas e zero `pyarrow`/`pandas` obrigatórios | Execução limpa via `uv` e revisão de módulos |
+| `RNF-01` | Custo | Execução no GitHub Actions, CI offline e publicação de Releases da v1 | `R$ 0/mês`, zero cartão de crédito vinculado (repo privado dentro de `2.000 min/mês` grátis) | Inspeção de dependências e workflows GitHub Actions |
+| `RNF-02` | Segurança | URL maliciosa em metadados CKAN, redirect interno ou *path traversal* | `100%` bloqueado (`https` + allowlist de hosts em todo redirect + IP global + `is_relative_to`) e zero segredos ou PII no repo | Testes unitários com `respx` e `tmp_path` |
+| `RNF-03` | Confiabilidade | HTTP `200` com HTML falso, CSV/Parquet truncado, coluna fora da allowlist ou falha `429`/`5xx` (inclusive throttling a IP americano no Actions) | Arquivo inválido movido para `data/quarantine/` preservando a última versão íntegra; retry limitado com `Retry-After` e jitter; gravação atômica (`.tmp` + `os.replace`); identidade via `SHA-256` local | Testes unitários de falha, smoke real no GitHub Actions e reexecução idempotente |
+| `RNF-04` | Desempenho | Download em streaming e execução offline de CI (`pytest`, `SQLFluff`, `dbt build` em fixtures) | Teto configurável de bytes por arquivo (`50 MB` padrão na v1; maior Parquet v1 tem `5,7 MB`) e suíte offline completa em até `60 s` | Medição local e tempo do job no GitHub Actions |
+| `RNF-05` | Manutenção | Retomada do código após `90` dias sem contexto prévio | Setup em até `10 min` via `uv` (local ou Codespaces); `src/ingestion/` plano com até `500` linhas e zero `pandas`, `polars` ou `pyarrow` diretos em `[project].dependencies` | Execução limpa via `uv` e revisão de módulos |
 
-## Operação e Runbook Mínimo *(planejado para a Fase 2)*
+## Operação e Runbook Mínimo
 
-- **Ambiente e execução:** execução local em Python `3.12` gerenciado por `uv` (e reprodutível via `docker compose`).
-- **Variáveis de ambiente previstas (nenhum segredo):** `CURTAILMENT_DATA_DIR`, `CURTAILMENT_TIMEOUT_S`, `CURTAILMENT_MAX_RETRIES`, `DBT_DUCKDB_PATH`, `CURTAILMENT_RAW_DIR`.
-- **Recuperação e reprocessamento:** remover o banco `DuckDB` derivado e rodar `dbt build` reconstrói toda a camada analítica; para forçar nova coleta de uma competência específica, usar `--force-refresh`.
-- **Logs, erros e quarentena:** erros vão para `stderr` com exit code explícito; arquivos rejeitados ficam isolados em `data/quarantine/` com motivo gravado no `manifest.jsonl`.
+- **Ambiente oficial de execução:** workflow do **GitHub Actions** (`workflow_dispatch` manual na v1; agenda semanal opcional na `v1.1`). Execução local em Python `3.12` + `uv` permanece suportada como fallback de desenvolvimento.
+- **Estado entre execuções efêmeras:** o workflow baixa `manifest.jsonl` da última Release (`data-v*`) antes da coleta, compara os novos `SHA-256`, grava eventuais divergências em `audit_revisions` e publica o novo `manifest.jsonl` junto aos Parquets Gold.
+- **Variáveis de ambiente previstas (nenhum segredo):** `CURTAILMENT_DATA_DIR`, `CURTAILMENT_RAW_DIR`, `CURTAILMENT_TIMEOUT_S`, `CURTAILMENT_MAX_RETRIES`, `CURTAILMENT_MAX_BYTES`, `DBT_DUCKDB_PATH`.
+- **Recuperação e reprocessamento:** cada execução parte de workspace limpo e reconstrói `DuckDB` + `dbt build`; para forçar nova coleta de uma competência, usar `--force-refresh`.
+- **Logs, erros e quarentena:** erros vão para `stderr` com exit code explícito (`0`, `1`, `2`); em falha no Actions, arquivos rejeitados em `data/quarantine/` sobem como artifact temporário de diagnóstico com motivo registrado no `manifest.jsonl`.
+- **Evoluções estacionadas (`v1.1` / Icebox):** bot agendado de alerta via Issue (`schedule: cron` + `gh issue create`) e módulo opcional `infra/terraform/` (fora da v1 para manter zero cartão de crédito e evitar IaC não aplicada).
 
 ## Decisões Estruturais (ADRs)
 
 - Índice de ADRs: [docs/adr/README.md](./adr/README.md)
-- Glossário e fronteiras de linguagem: [docs/02-GLOSSARY.md](./02-GLOSSARY.md)
+- Glossário e referência regulatória: [docs/02-GLOSSARY.md](./02-GLOSSARY.md)
+- Evidência da spike: [docs/spikes/2026-12-28-ons-ccee-profiling.md](./spikes/2026-12-28-ons-ccee-profiling.md)
 - Referência de qualidade: [checklists/quality-gates.md](../checklists/quality-gates.md)
