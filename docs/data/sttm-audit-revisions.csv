@@ -1,0 +1,10 @@
+target_table,target_column,data_type,nullable,source_system,source_table,source_column,transformation_rule,default_if_null,example_in,example_out,owner_status
+audit_revisions,run_id,varchar(64),false,src/ingestion,runtime,run_id,UUID4 ou gha-<GITHUB_RUN_ID>-<GITHUB_RUN_ATTEMPT> da execução,N/A,gha-123456-1,gha-123456-1,active
+audit_revisions,source,varchar(32),false,src/ingestion,cli,source,Enum normalizado da fonte v1,N/A,ccee_pld,ccee_pld,active
+audit_revisions,competencia,varchar(16),false,ons|ccee,filename_or_title,competencia,Competência revisada (YYYY-MM ou YYYY),N/A,pld_horario_2026,2026,active
+audit_revisions,previous_sha256,char(64),false,src/ingestion,manifest.jsonl,local_sha256,SHA-256 do último registro ok ou revised anterior,N/A,<sha256 anterior 64 hex>,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,active
+audit_revisions,new_sha256,char(64),false,src/ingestion,stream,bytes,Novo SHA-256 local diferente do anterior,N/A,<sha256 novo 64 hex>,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,active
+audit_revisions,source_url,varchar(512),false,ons|ccee,http,final_url,URL HTTPS final validada após redirects,N/A,https://pda-download.ccee.org.br/6A5wq97KTCWv_bvs3CqsQQ/content,https://pda-download.ccee.org.br/6A5wq97KTCWv_bvs3CqsQQ/content,active
+audit_revisions,remote_etag,varchar(128),true,ons,http_get,ETag,Remove aspas do ETag S3 (nulo na CCEE),NULL,"""abc-2""",abc-2,active
+audit_revisions,remote_last_modified,varchar(64),true,ons,http_get,Last-Modified,Cabeçalho Last-Modified S3 (nulo na CCEE),NULL,"Wed, 23 Dec 2026 13:33:33 GMT","Wed, 23 Dec 2026 13:33:33 GMT",active
+audit_revisions,detected_at_utc,timestamptz,false,src/ingestion,manifest.jsonl,fetched_at_utc,Timestamp ISO-8601 UTC da detecção da revisão,N/A,2026-12-28T22:51:00Z,2026-12-28T22:51:00Z,active

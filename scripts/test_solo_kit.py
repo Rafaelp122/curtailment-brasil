@@ -456,6 +456,85 @@ class TestSoloKit(unittest.TestCase):
         self.assertEqual(run_cli(["check"], self.work).returncode, 0)
         self.assertTrue(ref_file.is_file())
 
+    def test_check_just_commands_catches_dead_recipes(self) -> None:
+        readme = self.work / "README.md"
+        readme.write_text("# Demo\n\nRode `just test` e `just new-spec \"X\"`.\n", encoding="utf-8")
+        gh_tpl = self.work / ".github/ISSUE_TEMPLATE/custom.yml"
+        gh_tpl.parent.mkdir(parents=True, exist_ok=True)
+        gh_tpl.write_text("description: Use `just new bogus`.\n", encoding="utf-8")
+        proc = run_cli(["check"], self.work)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("just test", proc.stderr)
+        self.assertIn("just new-spec", proc.stderr)
+        self.assertIn("just new bogus", proc.stderr)
+
+    def test_check_sttm_odcs_parity_types_nullability_and_missing_sttm(self) -> None:
+        self.assertEqual(run_cli(["new", "contract", "metrica_x"], self.work).returncode, 0)
+        odcs = self.work / "docs/data/contracts/metrica-x.odcs.yaml"
+        sttm = self.work / "docs/data/sttm-metrica-x.csv"
+        odcs.write_text(
+            "apiVersion: v3.2.0\n"
+            "kind: DataContract\n"
+            "status: active\n"
+            "team:\n"
+            "  name: demo\n"
+            "  members:\n"
+            "    - username: dev\n"
+            "schema:\n"
+            "  - name: metrica_x\n"
+            "    properties:\n"
+            "      - name: valor\n"
+            '        physicalType: "decimal(18,2)"\n'
+            "        required: true\n",
+            encoding="utf-8",
+        )
+        header = sttm.read_text(encoding="utf-8").splitlines()[0]
+        # Tipo e nulabilidade divergentes devem falhar
+        sttm.write_text(
+            header + "\n"
+            'metrica_x,valor,"DECIMAL(10,2)",true,src,t,valor,copy,NULL,1,1,active\n',
+            encoding="utf-8",
+        )
+        bad = run_cli(["check"], self.work)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("[parity:type]", bad.stderr)
+        self.assertIn("[parity:null]", bad.stderr)
+
+        # STTM ausente para contrato preenchido deve falhar
+        sttm.unlink()
+        missing = run_cli(["check"], self.work)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("STTM ausente", missing.stderr)
+
+    def test_check_odcs_basic_preserves_hash_inside_quotes(self) -> None:
+        self.assertEqual(run_cli(["new", "contract", "hash_quoted"], self.work).returncode, 0)
+        odcs = self.work / "docs/data/contracts/hash-quoted.odcs.yaml"
+        odcs.write_text(
+            "apiVersion: v3.2.0\n"
+            "kind: DataContract\n"
+            "status: draft\n"
+            "team:\n"
+            "  name: demo\n"
+            "  members:\n"
+            "    - username: dev\n"
+            "schema:\n"
+            "  - name: hash_quoted\n"
+            '    description: "Link https://example.com#secao continua válido"\n'
+            "    properties:\n"
+            "      - name: id\n"
+            "        physicalType: varchar(32)\n"
+            "        required: true\n",
+            encoding="utf-8",
+        )
+        sttm = self.work / "docs/data/sttm-hash-quoted.csv"
+        header = sttm.read_text(encoding="utf-8").splitlines()[0]
+        sttm.write_text(
+            header + "\nhash_quoted,id,varchar(32),false,src,t,id,copy,N/A,a,a,draft\n",
+            encoding="utf-8",
+        )
+        ok = run_cli(["check"], self.work)
+        self.assertEqual(ok.returncode, 0, msg=ok.stdout + ok.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

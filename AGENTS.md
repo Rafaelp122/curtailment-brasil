@@ -7,14 +7,14 @@
 
 - **Nome:** `curtailment-brasil`
 - **Cliente externo?** `não`
-- **Stack principal:** `Python 3.12 (uv, httpx, tenacity), DuckDB, dbt-duckdb, SQLFluff, pytest`
-- **Comandos principais:** `just status`, `just verify`, `just check --strict-prose`, `just kit-test`
+- **Stack principal:** `Python 3.12 (uv --extra analytics, httpx, tenacity), DuckDB, dbt-duckdb, SQLFluff, pytest`
+- **Comandos principais:** `just verify`, `just status`, `just check --strict-prose --strict-open`, `just kit-test`
 
 ## Fonte da Verdade (Docs-as-Code sob demanda)
 
 Antes de implementar feature nova, mudar regra de negócio ou decisão arquitetural, leia apenas os arquivos relevantes que já existirem *(se `docs/data/bus-matrix.md` existir, consulte-o antes de alterar KPI ou grão)*:
 
-- [README.md](./README.md) — visão geral e comandos iniciais
+- [README.md](./README.md) — visão geral, retomada rápida e convenção `tests/factories/` vs `tests/fixtures/`
 - [PLAYBOOK.md](./PLAYBOOK.md) — guia enxuto das 6 etapas, *Brownfield* e referências
 - [docs/01-VISION.md](./docs/01-VISION.md) — problema, métricas e **Non-Goals** (`Gate 1`)
 - [docs/02-GLOSSARY.md](./docs/02-GLOSSARY.md) + [docs/04-ARCHITECTURE.md](./docs/04-ARCHITECTURE.md) — Linguagem Ubíqua, fronteiras, RNFs e Runbook (`Gate 2`)
@@ -31,18 +31,18 @@ Antes de implementar feature nova, mudar regra de negócio ou decisão arquitetu
 2. **Zero invenção:** nunca invente baselines, nomes de coluna ou métricas; baseie decisões em evidências versionadas (ex.: `docs/spikes/`) e marque lacunas como `[ABERTO]`.
 3. **Respeite `Non-Goals`:** se um pedido contrariar *Fora da v1* em [docs/01-VISION.md](./docs/01-VISION.md), pare e confirme.
 4. **Linguagem Ubíqua e escrita verificável:** siga [docs/02-GLOSSARY.md](./docs/02-GLOSSARY.md), evite termos vagos, quebre `e/ou` e nomeie o sujeito.
-5. **ADRs são *append-only*:** nunca apague ou reescreva ADR `Accepted` — marque `Superseded by NNNN` e crie outro.
-6. **Docs vivas no mesmo commit:** prefira `just new`, `just status`, `just check` e `just kit-test` e atualize docs junto com código e testes.
+5. **ADRs são *append-only*:** nunca apague ou reescreva ADR `Accepted` — marque `Superseded by NNNN` ou adicione nota datada ao final.
+6. **Docs vivas no mesmo commit:** prefira `just new`, `just status`, `just verify` e `just kit-test` e atualize docs junto com código e testes.
 7. **Anti-burocracia:** não adicione rituais de equipe, múltiplas personas ou padrões táticos de DDD sem pedido explícito.
 
 ## Guardrails de Arquitetura e Governança (do Projeto)
 
-- **Fronteiras:** ingestão em `src/ingestion/` (plana, sem `adapters/` nem `StateStoreProtocol`); transformações analíticas Silver→Gold ficam em `dbt-duckdb` (`SQLFluff` no CI) com `dbt snapshot` (SCD2) sobre paramétricas e revisões.
+- **Fronteiras:** ingestão em `src/ingestion/` (plana, `<= 700` linhas, sem `adapters/` nem `StateStoreProtocol`); transformações analíticas Silver→Gold ficam em `dbt-duckdb` (`SQLFluff` no CI) com `dbt snapshot` (`SCD2`) apenas em `snap_pld_limites_aneel` (seed ANEEL; `audit_revisions.jsonl` já é append-only).
 - **Destino primeiro:** nenhuma coluna entra nas marts finais sem constar no STTM e em contrato `ODCS v3.2.0` (`docs/data/contracts/*.odcs.yaml`).
 - **Segurança e rede:** apenas `https` em hosts allowlisted (validação em todo redirect), teto de bytes em streaming, rejeição de HTML 200 e zero segredos em logs ou repo.
-- **Dados e precisão:** relatórios de *spike* são versionados em `docs/spikes/`; dados brutos ficam em `data/` fora do Git; proibido commitar dumps brutos ou PII; valores financeiros em `DECIMAL` (ou tolerância explícita `rtol`/`atol` em `COVAR_POP`); `ETag` apenas como gatilho e `SHA-256` local como identidade imutável.
+- **Dados e precisão:** relatórios de *spike* em `docs/spikes/`; fixtures sintéticas em `tests/fixtures/` e builders em `tests/factories/`; dados brutos em `data/` fora do Git; valores financeiros em `DECIMAL` (tolerância explícita `rtol`/`atol` em `COVAR_POP`); `ETag` apenas como gatilho e `SHA-256` local como identidade imutável.
 - **Confirmação obrigatória:** adicionar dependência nova, alterar grão ou fórmula regulatória, ou criar custo em cloud.
-- **Verificação:** antes de avançar etapa ou fechar PR, rodar `just kit-test`, `just status` e `just check --strict-prose` (somar `ruff`, `basedpyright`, `pytest`, `sqlfluff`, `dbt build` e `--strict-open` quando aplicável).
+- **Verificação:** antes de avançar etapa ou fechar PR, rodar `just verify` (inclui `uv sync --locked --extra analytics`, `ruff`, `basedpyright`, `pytest`, `kit-test`, `status` e `check --strict-prose --strict-open`; somar `sqlfluff` e `dbt build` na Fatia 2+).
 
 ## Quando Usar a Skill `solo-spec-kit`
 

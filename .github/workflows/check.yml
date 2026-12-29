@@ -10,12 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+          enable-cache: true
+      - name: Sync environment (locked + analytics)
+        run: uv sync --locked --extra analytics
+      - name: Lint Python (ruff)
+        run: uv run --no-sync ruff check src tests
+      - name: Typecheck Python (basedpyright)
+        run: uv run --no-sync basedpyright
+      - name: Run Python offline tests
+        run: uv run --no-sync pytest -v
       - name: Run solo_kit unit tests (stdlib)
         run: python3 -m unittest scripts/test_solo_kit.py -v
       - name: Run solo_kit status
         run: python3 scripts/solo_kit.py status
-      - name: Run solo_kit check
-        run: python3 scripts/solo_kit.py check
+      - name: Run solo_kit check (strict prose + open)
+        run: python3 scripts/solo_kit.py check --strict-prose --strict-open

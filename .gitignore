@@ -5,7 +5,14 @@ referencias/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 .venv/
 /data/
 *.duckdb
 *.duckdb.wal
+
+# dbt (Fatia 2+)
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml

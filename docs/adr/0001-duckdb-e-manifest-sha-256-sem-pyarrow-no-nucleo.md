@@ -40,3 +40,8 @@ Propomos **Opção A**, porque:
 - Inspecionar `[project].dependencies` em `pyproject.toml`: apenas `httpx` e `tenacity` no núcleo de ingestão (zero `pandas`, `polars` ou `pyarrow` diretos).
 - Teste `test_ons_etag_change_same_sha256_skips_revision`: `ETag` multipart diferente (`abc-2` vs `xyz-3`) com mesmo `SHA-256` não gera revisão espúria em `audit_revisions`.
 - Teste `test_ccee_skips_head_and_detects_change_by_sha256`: garante que a coleta da CCEE nunca dispara `HEAD`, ignora `last_modified` defasado do CKAN e detecta revisão somente quando `SHA-256` muda.
+
+## Nota de Atualização (2026-12-29)
+
+- Os testes de verificação listados em *Como Verificar* correspondem em `tests/test_ingestion.py` a `test_ons_head_skip_and_etag_change_same_sha256_skips_revision` e `test_br03_and_br08_ccee_skips_head_and_detects_change_by_sha256`.
+- O `dbt snapshot` (`SCD Tipo 2`) da v1 aplica-se apenas a `snap_pld_limites_aneel` (seed ANEEL); `audit_revisions.jsonl` já é log append-only imutável.

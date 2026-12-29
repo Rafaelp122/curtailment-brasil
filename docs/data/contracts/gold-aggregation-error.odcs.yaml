@@ -120,9 +120,9 @@ schema:
         description: "Total de patamares de 30 min com lacuna de telemetria no recorte."
     quality:
       - type: sql
-        query: "SELECT COUNT(*) FROM gold.gold_aggregation_error WHERE ABS((v_real_rs) - (v_unif_rs + n_horas * covar_pop_c_p)) > GREATEST(1e-3, 1e-9 * GREATEST(ABS(v_real_rs), ABS(v_unif_rs + n_horas * covar_pop_c_p)))"
+        query: "SELECT COUNT(*) FROM gold.gold_aggregation_error WHERE ABS((v_real_rs) - (v_unif_rs + n_horas * covar_pop_c_p)) > GREATEST(0.02, 1e-9 * GREATEST(ABS(v_real_rs), ABS(v_unif_rs + n_horas * covar_pop_c_p)))"
         mustBe: 0
-        description: "Identidade algébrica da covariância populacional (rtol=1e-9, atol=1e-3)."
+        description: "Identidade algébrica da covariância populacional pós-arredondamento DECIMAL(18,2) (atol=0.02, rtol=1e-9); teste dbt valida pré-arredondamento com atol=1e-3."
 
 slaProperties:
   - property: latency

@@ -53,3 +53,10 @@ Propomos **Opção A**, porque evita dobrar volumes (`0.5 * MWmed`), elimina vi�
   - `assert_inactive_restriction_zero_corte` (quando `is_restricted = FALSE`, `corte_mwh = 0`);
   - `assert_telemetry_gap_never_zeroed` (quando `has_telemetry_gap = TRUE`, `corte_mwh IS NULL`);
   - `assert_covariance_identity` (`V_real` vs `V_unif + N * COVAR_POP(C, P)` dentro de `rtol = 1e-9`, `atol = 1e-3`).
+
+## Nota de Atualização (2026-12-29)
+
+- **`assert_telemetry_gap_never_zeroed`:** deve rodar na camada **Silver** (`stg_ons_curtailment`), onde existe `has_telemetry_gap` (a Gold expõe `n_telemetry_gap_slots`).
+- **Guarda `NULL` no fallback:** no DuckDB, `GREATEST(0, ref_final - val_geracao)` ignora `NULL`; incluir `val_geracao IS NULL` na proteção para evitar conversão silenciosa para `0.0`, e fazer `CAST(... * 0.5 AS DECIMAL(18,6))` para evitar `DECIMAL(18,12)`.
+- **Identidade `COVAR_POP`:** validar `rtol=1e-9, atol=1e-3` sobre os valores **não arredondados** (CTE no `dbt`); após arredondamento para `DECIMAL(18,2)` na Gold (`gold_aggregation_error.odcs.yaml`), usar `atol=0.02` (dois arredondamentos somam até `0,01`).
+- **Casos de borda fechados:** `cod_razaorestricao IS NULL` com `val_geracaolimitada IS NOT NULL` mapeia para `'OUT'` na Silver (nunca `'SEM_RESTRICAO'`); `is_dual_source_window` usa `din_instante >= '2024-04-01'` (sem teto fixo `2026-12-31`); `ceg` permanece até a Silver e fica fora da Gold; `SCD2` aplica-se apenas a `snap_pld_limites_aneel`.

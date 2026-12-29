@@ -25,13 +25,13 @@
 | **PLD Horário** | `ccee` / `marts` | Preço de Liquidação das Diferenças publicado em `R$/MWh` por `Submercado` e hora cheia (`HORA` `0..23` em `America/Sao_Paulo`). | Preço da usina, tarifa nodal, PLD semanal |
 | **PLD Médio Cortado** | `marts` | Preço médio ponderado pelo volume cortado em cada hora (`SUM(C_h * P_h) / NULLIF(SUM(C_h), 0)`), distinto da média simples do PLD no período. | PLD médio simples, tarifa média |
 | **Covariância Populacional (`COVAR_POP`)** | `marts` | Medida estatística populacional entre corte horário (`C_h`) e preço horário (`P_h`) calculada sobre todas as `N` horas do recorte, incluindo horas com `C_h = 0`. | `COVAR_SAMP`, covariância amostral |
-| **Erro de Perfil Horário (`eps_perfil`)** | `marts` | Diferença entre a valoração uniforme pelo PLD médio e a valoração horária real (`V_unif - V_real = -N * COVAR_POP(C, P)`). | Erro de arredondamento, spread médio |
+| **Erro de Perfil Horário (`eps_perfil_rs`)** | `marts` | Diferença entre a valoração uniforme pelo PLD médio e a valoração horária real (`V_unif - V_real = -N * COVAR_POP(C, P)`). | Erro de arredondamento, spread médio |
 | **Exposição Marginal ao PLD (`valor_estimado_rs`)** | `marts` | Valor bruto em `R$` calculado multiplicando a energia cortada horária pelo `PLD Horário` do `Submercado`, sempre segmentado por `cod_razaorestricao`. | Ressarcimento `ESS`, prejuízo contábil oficial |
-| **Janela Dual-Source** | `marts` | Período consolidado de `2024-04-01` a `2026-12-31` com disponibilidade simultânea de eólica e solar, segregado do contexto apenas eólico (`2021-10-01` a `2024-03-31`). | Histórico total misturado |
+| **Janela Dual-Source** | `marts` | Período consolidado a partir de `2024-04-01` com disponibilidade simultânea de eólica e solar, segregado do contexto apenas eólico (`2021-10-01` a `2024-03-31`). | Histórico total misturado |
 | **Manifest** | `ingestion` | Registro append-only (`manifest.jsonl`) com URL, gatilho remoto (`ETag`/`LastModified`), `SHA-256` local, contagem de linhas, schema e status de cada coleta. | Cache, log solto |
-| **Revisão Retroativa** | `ingestion` / `marts` | Alteração de conteúdo publicada pelo ONS ou CCEE em competência já coletada, detectada via divergência de `SHA-256` e registrada em `audit_revisions`. | Erro de download, duplicata |
+| **Revisão Retroativa** | `ingestion` / `marts` | Alteração de conteúdo publicada pelo ONS ou CCEE em competência já coletada, detectada via divergência de `SHA-256` e registrada em `audit_revisions.jsonl`. | Erro de download, duplicata |
 | **Quarentena** | `ingestion` | Diretório isolado (`data/quarantine/`) para arquivos baixados que falharam na validação, preservando a última publicação íntegra. | Lixo, erro temporário |
-| **Snapshot Analítico** | `release` | Publicação imutável da camada Gold em Parquet via GitHub Release datada (`data-vYYYY-MM-DD`) com `manifest.json` e `SHA256SUMS.txt`. | Dump bruto, backup manual |
+| **Snapshot Analítico** | `release` | Publicação imutável da camada Gold em Parquet via GitHub Release datada (`data-vYYYY-MM-DD`) com `manifest.jsonl` e `SHA256SUMS.txt`. | Dump bruto, backup manual |
 
 ## Referência Regulatória Mínima
 
@@ -60,8 +60,8 @@ Base verificada em normas oficiais públicas e na spike [2026-12-28-ons-ccee-pro
 
 | Ano | Ato Oficial | PLD Mín. (`R$/MWh`) | PLD Máx. Estrutural (`R$/MWh`) | PLD Máx. Horário (`R$/MWh`) | Observado na Spike (CCEE) |
 | --- | --- | ---: | ---: | ---: | --- |
-| `2024` | `[ABERTO]` *(confirmar nº do Despacho ao criar o seed)* | `61,07` | `716,80` | `1.470,57` | `61,07` a `1.470,57` |
-| `2025` | `Despacho ANEEL nº 3.625/2024` | `58,60` | `[ABERTO]` *(conferir no Despacho oficial)* | `1.542,23` | `58,60` a `1.421,87` |
+| `2024` | `Resolução Homologatória ANEEL nº 3.304/2023` *(DOU `22/12/2023`, Proc. `48500.006275/2023-47`)* | `61,07` | `716,80` | `1.470,57` | `61,07` a `1.470,57` |
+| `2025` | `Despacho ANEEL nº 3.625/2024` *(Proc. `48500.003545/2024-49`)* | `58,60` | `751,73` | `1.542,23` | `58,60` a `1.421,87` |
 | `2026` | `Despacho ANEEL nº 3.850/2025` | `57,31` | `785,27` | `1.611,04` | `57,31` a `1.611,04` |
 
 ## Regras de Manutenção

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Utilitário do solo-spec-kit v0.5 (stdlib pura): geração sob demanda, status e check."""
+"""Utilitário do solo-spec-kit v0.5.1 (stdlib pura): geração sob demanda, status e check."""
 
 from __future__ import annotations
 
@@ -436,8 +436,88 @@ def check_sttm_csvs(root: pathlib.Path, errors: list[str]) -> None:
                 errors.append(f"[sttm] {rel}:{idx}: {len(row)} colunas (esperado 12)")
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """Remove comentário YAML (#) preservando '#' dentro de aspas simples ou duplas."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == '"':
+            in_double = True
+        elif ch == "'":
+            in_single = True
+        elif ch == "#" and (idx == 0 or line[idx - 1].isspace()):
+            return line[:idx].rstrip()
+    return line.rstrip()
+
+
+def _parse_just_recipes(justfile_path: pathlib.Path) -> set[str]:
+    recipes: set[str] = set()
+    for raw in justfile_path.read_text(encoding="utf-8").splitlines():
+        if not raw or raw[0].isspace() or raw.lstrip().startswith(("#", "[")):
+            continue
+        if ":=" in raw.split(":", 1)[0] or raw.startswith("set "):
+            continue
+        m = re.match(r"^@?([A-Za-z_][A-Za-z0-9_-]*)(?:\s+[^:]*)?:", raw)
+        if m:
+            recipes.add(m.group(1))
+    return recipes
+
+
+VALID_NEW_ARTIFACTS = {
+    "vision", "domain", "roadmap", "spec", "adr", "data", "contract", "discovery", "dmn",
+}
+
+
+def check_just_commands(root: pathlib.Path, errors: list[str]) -> None:
+    justfile_path = root / "justfile"
+    if not justfile_path.is_file():
+        return
+    recipes = _parse_just_recipes(justfile_path)
+    if not recipes:
+        return
+    targets = collect_md_files(root)
+    gh_dir = root / ".github"
+    if gh_dir.is_dir():
+        targets.extend(sorted(set(list(gh_dir.rglob("*.yml")) + list(gh_dir.rglob("*.yaml")))))
+    seen: set[pathlib.Path] = set()
+    for path in targets:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        rel = path.relative_to(root).as_posix()
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for span in re.findall(r"`(just\s+[^`]+)`", line):
+                parts = span.split()
+                if len(parts) < 2:
+                    continue
+                cmd1 = parts[1]
+                if cmd1.startswith(("-", "<")):
+                    continue
+                if cmd1 not in recipes:
+                    errors.append(f"[just] {rel}:{lineno}: receita 'just {cmd1}' inexistente no justfile")
+                elif cmd1 == "new" and len(parts) >= 3:
+                    cmd2 = parts[2]
+                    if not cmd2.startswith(("-", "<")) and cmd2 not in VALID_NEW_ARTIFACTS:
+                        errors.append(f"[just] {rel}:{lineno}: subcomando 'just new {cmd2}' inválido")
+
+
 def _check_odcs_basic(text: str, rel: pathlib.Path, errors: list[str]) -> None:
-    lines = [l.split("#", 1)[0].rstrip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    lines = [_strip_yaml_comment(l) for l in text.splitlines()]
+    lines = [l for l in lines if l.strip()]
     if any(re.match(r"^dataContractSpecification\s*:", l) for l in lines):
         errors.append(f"[odcs] {rel}: usa formato legado descontinuado 'dataContractSpecification:' — migre para ODCS v3.2.0")
     if not any(re.match(r"^apiVersion\s*:\s*['\"]?v3\.2\.0['\"]?\s*$", l) for l in lines):
@@ -493,19 +573,33 @@ def check_odcs_contracts(root: pathlib.Path, errors: list[str], infos: list[str]
                 errors.append(f"[odcs:lint] {rel}: {(proc.stdout + proc.stderr).strip()}")
 
 
-def _extract_odcs_property_names(text: str) -> list[str]:
-    """Extrai schema[].properties[].name em stdlib pura (ignora quality[] e placeholders <...>)."""
-    cols: list[str] = []
+def _norm_type(raw: str) -> str:
+    return re.sub(r"\s+", "", raw.strip().lower())
+
+
+def _extract_odcs_properties(text: str) -> list[dict[str, str]]:
+    """Extrai schema[].properties[].{name, physicalType, required} em stdlib pura."""
+    props: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
     in_schema = False
     props_indent: int | None = None
     item_indent: int | None = None
     in_nested_block = False
+
+    def flush() -> None:
+        nonlocal current
+        if current and current.get("name") and not current["name"].startswith("<"):
+            props.append(current)
+        current = None
+
     for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
+        cleaned = _strip_yaml_comment(raw)
+        if not cleaned.strip():
             continue
-        indent = len(raw) - len(raw.lstrip())
-        stripped = raw.strip()
+        indent = len(cleaned) - len(cleaned.lstrip())
+        stripped = cleaned.strip()
         if indent == 0:
+            flush()
             in_schema = stripped.startswith("schema:")
             props_indent = None
             item_indent = None
@@ -514,6 +608,7 @@ def _extract_odcs_property_names(text: str) -> list[str]:
         if not in_schema:
             continue
         if props_indent is not None and indent <= props_indent:
+            flush()
             props_indent = None
             item_indent = None
             in_nested_block = False
@@ -526,20 +621,37 @@ def _extract_odcs_property_names(text: str) -> list[str]:
         if item_indent is None:
             continue
         if indent == item_indent and stripped.startswith("- "):
+            flush()
+            current = {}
             in_nested_block = False
-            m = re.match(r"^-\s+name\s*:\s*['\"]?([^'\"#\s]+)['\"]?", stripped)
-            if m and not m.group(1).startswith("<"):
-                cols.append(m.group(1))
-        elif indent == item_indent + 2:
-            if re.match(r"^name\s*:", stripped) and not in_nested_block:
-                m = re.match(r"^name\s*:\s*['\"]?([^'\"#\s]+)['\"]?", stripped)
-                if m and not m.group(1).startswith("<"):
-                    cols.append(m.group(1))
-            elif stripped.endswith(":"):
+            kv = re.match(r"^-\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*['\"]?([^'\"#]+?)['\"]?\s*$", stripped)
+            if kv:
+                current[kv.group(1)] = kv.group(2).strip()
+        elif indent == item_indent + 2 and current is not None:
+            if stripped.endswith(":"):
                 in_nested_block = True
+                continue
+            kv = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*['\"]?([^'\"#]+?)['\"]?\s*$", stripped)
+            if kv and not in_nested_block:
+                current[kv.group(1)] = kv.group(2).strip()
             else:
                 in_nested_block = False
-    return cols
+    flush()
+    return props
+
+
+def _extract_odcs_property_names(text: str) -> list[str]:
+    """Extrai schema[].properties[].name em stdlib pura (ignora quality[] e placeholders <...>)."""
+    return [prop["name"] for prop in _extract_odcs_properties(text)]
+
+
+def _read_odcs_status(text: str) -> str:
+    for raw in text.splitlines():
+        cleaned = _strip_yaml_comment(raw)
+        m = re.match(r"^status\s*:\s*['\"]?([^'\"\s]+)['\"]?\s*$", cleaned)
+        if m:
+            return m.group(1)
+    return "sem status"
 
 
 def check_sttm_odcs_parity(root: pathlib.Path, errors: list[str]) -> None:
@@ -552,7 +664,13 @@ def check_sttm_odcs_parity(root: pathlib.Path, errors: list[str]) -> None:
     for odcs_path in sorted(contracts_dir.glob("*.odcs.yaml")):
         slug = odcs_path.name.removesuffix(".odcs.yaml")
         sttm_path = data_dir / f"sttm-{slug}.csv"
+        odcs_props = _extract_odcs_properties(odcs_path.read_text(encoding="utf-8"))
+        odcs_cols = [p["name"] for p in odcs_props]
+        odcs_rel = odcs_path.relative_to(root).as_posix()
+        sttm_rel = sttm_path.relative_to(root).as_posix()
         if not sttm_path.is_file():
+            if odcs_cols:
+                errors.append(f"[parity] {odcs_rel}: STTM ausente (esperado {sttm_rel})")
             continue
         try:
             with sttm_path.open(newline="", encoding="utf-8") as fh:
@@ -561,16 +679,14 @@ def check_sttm_odcs_parity(root: pathlib.Path, errors: list[str]) -> None:
             continue
         if len(rows) <= 1 or rows[0] != EXPECTED_STTM_HEADER:
             continue
-        sttm_cols = [
-            row[1].strip()
+        sttm_rows = [
+            row
             for row in rows[1:]
             if len(row) == 12 and row[1].strip() and not row[1].strip().startswith("<")
         ]
-        odcs_cols = _extract_odcs_property_names(odcs_path.read_text(encoding="utf-8"))
+        sttm_cols = [row[1].strip() for row in sttm_rows]
         if not sttm_cols or not odcs_cols:
             continue
-        sttm_rel = sttm_path.relative_to(root).as_posix()
-        odcs_rel = odcs_path.relative_to(root).as_posix()
         only_sttm = sorted(set(sttm_cols) - set(odcs_cols))
         only_odcs = sorted(set(odcs_cols) - set(sttm_cols))
         if len(sttm_cols) != len(set(sttm_cols)):
@@ -586,6 +702,24 @@ def check_sttm_odcs_parity(root: pathlib.Path, errors: list[str]) -> None:
             if only_odcs:
                 parts.append(f"só no ODCS: {', '.join(only_odcs)}")
             errors.append(f"[parity] {sttm_rel} <-> {odcs_rel}: colunas divergentes ({'; '.join(parts)})")
+        odcs_by_name = {p["name"]: p for p in odcs_props}
+        for row in sttm_rows:
+            col, sttm_type, sttm_nullable = row[1].strip(), row[2].strip(), row[3].strip().lower()
+            odcs_prop = odcs_by_name.get(col)
+            if odcs_prop is None:
+                continue
+            odcs_type = odcs_prop.get("physicalType", "")
+            if odcs_type and _norm_type(sttm_type) != _norm_type(odcs_type):
+                errors.append(
+                    f"[parity:type] {sttm_rel} ({col}): data_type '{sttm_type}' != physicalType '{odcs_type}'"
+                )
+            odcs_req = odcs_prop.get("required", "").lower()
+            if odcs_req in {"true", "false"} and sttm_nullable in {"true", "false"}:
+                sttm_req = "true" if sttm_nullable == "false" else "false"
+                if sttm_req != odcs_req:
+                    errors.append(
+                        f"[parity:null] {sttm_rel} ({col}): nullable '{sttm_nullable}' diverge de required '{odcs_req}'"
+                    )
 
 
 def check_adr_index(root: pathlib.Path, errors: list[str]) -> None:
@@ -744,10 +878,17 @@ def cmd_status() -> int:
     data_dir = _data_dir(root)
     if data_dir is None:
         data_summary = "inativo"
+        contract_status_summary = ""
     else:
-        n_contracts = len(set(list(data_dir.rglob("*data-contract*.yaml")) + list(data_dir.rglob("*.odcs.yaml"))))
+        contract_paths = sorted(set(list(data_dir.rglob("*data-contract*.yaml")) + list(data_dir.rglob("*.odcs.yaml"))))
+        n_contracts = len(contract_paths)
         n_sttms = len(list(data_dir.rglob("*sttm*.csv")))
         data_summary = f"ativo ({n_contracts} contrato(s) ODCS, {n_sttms} STTM(s))"
+        c_counts: dict[str, int] = {}
+        for cp in contract_paths:
+            cs = _read_odcs_status(cp.read_text(encoding="utf-8"))
+            c_counts[cs] = c_counts.get(cs, 0) + 1
+        contract_status_summary = ", ".join(f"{k}={v}" for k, v in sorted(c_counts.items()))
 
     print(f"Etapas: {stage_summary}")
     print(f"ADRs: {adr_summary}")
@@ -755,6 +896,8 @@ def cmd_status() -> int:
     print(f"Perguntas abertas (P-XX) em docs/specs/: {open_questions}")
     print(f"Lacunas [ABERTO] (docs/ e AGENTS.md): {open_markers}")
     print(f"Dados (docs/data/): {data_summary}")
+    if contract_status_summary:
+        print(f"Contratos ODCS por status: {contract_status_summary}")
     return 0
 
 
@@ -765,6 +908,7 @@ def cmd_check(*, strict_prose: bool, strict_odcs: bool, strict_open: bool = Fals
     infos: list[str] = []
 
     check_markdown_links(root, errors)
+    check_just_commands(root, errors)
     check_forbidden_connectors(root, errors, warnings, strict_prose=strict_prose)
     check_sttm_csvs(root, errors)
     check_odcs_contracts(root, errors, infos, strict_odcs=strict_odcs)
@@ -791,7 +935,7 @@ def cmd_check(*, strict_prose: bool, strict_odcs: bool, strict_open: bool = Fals
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Automação e verificação do solo-spec-kit v0.5 (stdlib pura).")
+    parser = argparse.ArgumentParser(description="Automação e verificação do solo-spec-kit v0.5.1 (stdlib pura).")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_new = sub.add_parser("new", help="Cria 1 artefato sob demanda (sem sobrescrever existentes).")

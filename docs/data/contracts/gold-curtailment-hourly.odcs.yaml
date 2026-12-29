@@ -72,7 +72,7 @@ schema:
         logicalType: boolean
         physicalType: boolean
         required: true
-        description: "TRUE entre 2024-04-01 e 2026-12-31; FALSE no contexto eólico histórico (2021-10-01 a 2024-03-31)."
+        description: "TRUE a partir de 2024-04-01 (sem teto fixo); FALSE no contexto eólico histórico (2021-10-01 a 2024-03-31)."
       - name: geracao_mwh_hora
         logicalType: number
         physicalType: decimal(18,6)
@@ -105,9 +105,9 @@ schema:
         description: "Exposição marginal bruta ao PLD (corte_mwh_hora * pld_hora_rs_mwh); não equivale a ESS."
     quality:
       - type: sql
-        query: "SELECT COUNT(*) FROM gold.gold_curtailment_hourly WHERE cod_razaorestricao = 'SEM_RESTRICAO' AND corte_mwh_hora <> 0"
+        query: "SELECT COUNT(*) FROM gold.gold_curtailment_hourly WHERE cod_razaorestricao = 'SEM_RESTRICAO' AND corte_mwh_hora IS DISTINCT FROM 0"
         mustBe: 0
-        description: "Intervalos sem restrição devem ter corte_mwh_hora = 0."
+        description: "Intervalos sem restrição devem ter corte_mwh_hora = 0 (rejeita NULL)."
       - type: sql
         query: "SELECT COUNT(*) FROM gold.gold_curtailment_hourly WHERE corte_mwh_hora < 0 OR geracao_mwh_hora < 0"
         mustBe: 0

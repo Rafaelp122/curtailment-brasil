@@ -1,0 +1,95 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: urn:datacontract:curtailment-brasil:audit_revisions
+name: "audit_revisions"
+version: 1.0.0
+status: active
+
+team:
+  name: curtailment-brasil
+  description: Pipeline aberto de análise horária do curtailment no SEB.
+  members:
+    - username: Rafaelp122
+      name: Rafael
+      role: Data Product Owner
+
+schema:
+  - name: audit_revisions
+    physicalName: audit_revisions.jsonl
+    description: "1 linha representa 1 divergência de SHA-256 detectada em (source, competencia)."
+    properties:
+      - name: run_id
+        logicalType: string
+        physicalType: varchar(64)
+        required: true
+        primaryKey: true
+        description: "Identificador único da execução (UUID ou gha-<run_id>-<attempt> do GitHub Actions)."
+        quality:
+          - type: library
+            metric: nullValues
+            mustBe: 0
+            description: "run_id nunca pode ser nulo."
+      - name: source
+        logicalType: string
+        physicalType: varchar(32)
+        required: true
+        primaryKey: true
+        description: "Identificador do dataset onde a revisão ocorreu."
+        quality:
+          - type: library
+            metric: invalidValues
+            mustBe: 0
+            arguments:
+              validValues: ["ons_eol", "ons_ufv", "ccee_pld"]
+            description: "Somente fontes da v1."
+      - name: competencia
+        logicalType: string
+        physicalType: varchar(16)
+        required: true
+        primaryKey: true
+        description: "Competência energética revisada (YYYY-MM no ONS ou YYYY na CCEE)."
+      - name: previous_sha256
+        logicalType: string
+        physicalType: char(64)
+        required: true
+        description: "SHA-256 local do último arquivo íntegro antes da revisão."
+      - name: new_sha256
+        logicalType: string
+        physicalType: char(64)
+        required: true
+        description: "Novo SHA-256 local que disparou o registro de revisão."
+      - name: source_url
+        logicalType: string
+        physicalType: varchar(512)
+        required: true
+        description: "URL HTTPS final do recurso revisado."
+      - name: remote_etag
+        logicalType: string
+        physicalType: varchar(128)
+        required: false
+        description: "ETag HTTP do S3 no ONS (nulo na CCEE)."
+      - name: remote_last_modified
+        logicalType: string
+        physicalType: varchar(64)
+        required: false
+        description: "Last-Modified retornado pelo S3 no ONS (nulo na CCEE)."
+      - name: detected_at_utc
+        logicalType: timestamp
+        physicalType: timestamptz
+        required: true
+        description: "Timestamp UTC em que a revisão retroativa foi detectada."
+    quality:
+      - type: sql
+        query: "SELECT COUNT(*) FROM audit_revisions WHERE previous_sha256 = new_sha256 OR LENGTH(previous_sha256) <> 64 OR LENGTH(new_sha256) <> 64"
+        mustBe: 0
+        description: "Revisões exigem hashes SHA-256 distintos e com 64 caracteres hexadecimais."
+
+slaProperties:
+  - property: latency
+    value: 7
+    unit: d
+    description: "Gerada sob demanda a cada execução com revisão detectada (append-only)."
+  - property: availability
+    value: 99.0
+    unit: "%"
+    description: "Publicada junto ao manifest.jsonl nas GitHub Releases."
