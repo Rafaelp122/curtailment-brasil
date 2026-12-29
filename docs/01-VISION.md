@@ -65,7 +65,7 @@
 | Premissa | Os arquivos públicos mensais do ONS contêm coluna final de energia não realizada (além dos campos de minutos por motivo, informativos para a v1.1) | [x] | Confirmar schema real em 6 meses representativos no *spike* (`P-02`) |
 | Risco | A pesquisa preliminar (PDF local) contém inconsistências internas e números de terceiros sobre revisão retroativa em 23/12/2026 | [x] | Auditar datas de modificação e metadados diretamente na origem (`P-01`) |
 | Premissa | A base principal de restrições cobre todos os parques e todas as 48 meias-horas do dia (permitindo calcular taxa sobre potencial sem base extra) | [x] | Comparar cobertura mensal no *spike* (`P-03`) |
-| Risco | Defasagem de publicação mensal do preço frente à base diária de restrições e variação de convenção de hora (`0..23` vs `1..24`) | [ ] | Medir no *spike* (`P-04`) |
-| Risco | Ausência de restrição vs comando de corte total e presença de restrições de Parecer de Acesso (`PAR`) geram ambiguidade na classificação de intervalo restrito | [ ] | Construir matriz `2×2` de nulidade no *spike* (`P-02`) |
+| Risco | Defasagem de publicação mensal do preço frente à base diária de restrições e variação de convenção de hora (`0..23` vs `1..24`) | [x] | Medir no *spike* (`P-04`) |
+| Risco | Ausência de restrição vs comando de corte total e presença de restrições de Parecer de Acesso (`PAR`) geram ambiguidade na classificação de intervalo restrito | [x] | Construir matriz `2×2` de nulidade no *spike* (`P-02`) |
 
 <!-- Gate 1: ../checklists/quality-gates.md#gate-1--enquadramento -->

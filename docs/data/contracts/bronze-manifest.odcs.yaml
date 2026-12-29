@@ -3,7 +3,7 @@ kind: DataContract
 id: urn:datacontract:curtailment-brasil:bronze_manifest
 name: "bronze_manifest"
 version: 1.0.0
-status: draft
+status: active
 
 team:
   name: curtailment-brasil
@@ -23,7 +23,7 @@ schema:
         physicalType: varchar(64)
         required: true
         primaryKey: true
-        description: "Identificador único da execução (UUID ou run_id do GitHub Actions)."
+        description: "Identificador único da execução (UUID ou gha-<run_id>-<attempt> do GitHub Actions)."
         quality:
           - type: library
             metric: nullValues
@@ -93,7 +93,7 @@ schema:
             metric: invalidValues
             mustBe: 0
             arguments:
-              validValues: ["ok", "skipped", "revised", "quarantined", "error"]
+              validValues: ["ok", "skipped", "revised", "quarantined"]
             description: "Status pertence ao domínio controlado de ingestão."
       - name: fetched_at_utc
         logicalType: timestamp
@@ -102,9 +102,9 @@ schema:
         description: "Timestamp UTC do término da tentativa de coleta."
     quality:
       - type: sql
-        query: "SELECT COUNT(*) FROM bronze_manifest WHERE status IN ('ok', 'revised') AND (local_sha256 IS NULL OR row_count IS NULL OR row_count <= 0)"
+        query: "SELECT COUNT(*) FROM bronze_manifest WHERE status IN ('ok', 'revised') AND (local_sha256 IS NULL OR LENGTH(local_sha256) <> 64 OR schema_hash IS NULL OR LENGTH(schema_hash) <> 64 OR row_count IS NULL OR row_count <= 0)"
         mustBe: 0
-        description: "Coletas ok ou revised exigem SHA-256 e row_count > 0."
+        description: "Coletas ok ou revised exigem local_sha256 (64 hex), schema_hash (64 hex) e row_count > 0."
 
 slaProperties:
   - property: latency

@@ -7,7 +7,7 @@ default: help
 [group('Ajuda')]
 @help:
     printf '%s\n' \
-      'solo-spec-kit v0.5 — Ajuda por Categoria' \
+      'solo-spec-kit v0.5.1 — Ajuda por Categoria' \
       '' \
       'Etapas iniciais (1 por turno — revise e marque Aprovado entre elas):' \
       '  just new vision [--dry-run]                       Cria docs/01-VISION.md (Rascunho)' \
@@ -55,10 +55,12 @@ check *args:
 kit-test:
     python3 -m unittest scripts/test_solo_kit.py -v
 
-# Executa verificação completa do projeto Python (ruff, basedpyright, pytest e solo_kit check).
+# Executa verificação completa do projeto (Python, solo_kit e checagens estritas).
 [group('Verificação')]
 verify:
-    uv run ruff check src tests
-    uv run basedpyright
-    uv run pytest -v
-    python3 scripts/solo_kit.py check --strict-prose
+    uv run --locked --extra analytics ruff check src tests
+    uv run --locked --extra analytics basedpyright
+    uv run --locked --extra analytics pytest -v
+    python3 -m unittest scripts/test_solo_kit.py -v
+    python3 scripts/solo_kit.py status
+    python3 scripts/solo_kit.py check --strict-prose --strict-open
