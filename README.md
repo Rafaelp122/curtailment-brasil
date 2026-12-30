@@ -2,13 +2,13 @@
 
 *Open Data Product* para mensurar em base horária o impacto físico e financeiro do *curtailment* (`constrained-off`) renovável no Brasil — um caso real de **precificação dinâmica sob restrição de capacidade** ancorado em dados abertos oficiais (**ONS**, **CCEE** e **ANEEL**).
 
-> **Status atual:** **Gates 1, 2 e 3 aprovados; Fatia 1 (`src/ingestion/`) concluída (PR #5); próxima etapa: Fatia 2 (Issue #2).** Execute `just status` como fonte única de estado das etapas, ADRs, lacunas e contratos. Spike real versionada em [docs/spikes/2026-12-28-ons-ccee-profiling.md](./docs/spikes/2026-12-28-ons-ccee-profiling.md); execução oficial prevista em GitHub Actions + GitHub Releases.
+> **Status atual:** **Gates 1, 2 e 3 aprovados; Fatia 1 (`src/ingestion/`, PR #5) e Fatia 2 (`dbt-duckdb` Silver→Gold, `SCD2` ANEEL, 7 testes singulares e `SQLFluff`) implementadas; próxima etapa: Fatia 3 (GitHub Actions + Release).** Execute `just status` como fonte única de estado das etapas, ADRs, lacunas e contratos. Spike real versionada em [docs/spikes/2026-12-28-ons-ccee-profiling.md](./docs/spikes/2026-12-28-ons-ccee-profiling.md); execução oficial prevista em GitHub Actions + GitHub Releases.
 
 ## Retomada Rápida (`<= 10 min`, `RNF-05`)
 
 ```bash
-uv sync --locked --extra analytics    # Python 3.12 (.python-version) + duckdb para validação
-just verify                           # ruff, basedpyright, pytest, kit-test, status e check estrito
+uv sync --locked --extra analytics    # Python 3.12 (.python-version) + duckdb + dbt-duckdb
+just verify                           # ruff, basedpyright, pytest, dbt build, sqlfluff, kit-test, status e check estrito
 uv run curtailment-ingest sync --help # CLI de ingestão (ONS S3 + CCEE CKAN)
 ```
 
@@ -16,7 +16,7 @@ uv run curtailment-ingest sync --help # CLI de ingestão (ONS S3 + CCEE CKAN)
 
 ## Testes: `tests/factories/` vs `tests/fixtures/`
 
-- **`tests/factories/`** (`.py`, `stdlib` pura): builders dinâmicos para testes unitários e de borda no `pytest` (variam 1 campo por cenário).
+- **`tests/factories/`** (`.py`, `stdlib` + `duckdb` para geração Parquet): builders dinâmicos para testes unitários e de borda no `pytest` (variam 1 campo por cenário).
 - **`tests/fixtures/`** (`.csv`, `.parquet`, `.jsonl`): arquivos estáticos sintéticos no formato exato de disco para testes de integração e `dbt build` offline no CI.
 - **`data/`** permanece 100% fora do Git (dados brutos, `manifest.jsonl`, `audit_revisions.jsonl` e `quarantine/`).
 
@@ -38,7 +38,7 @@ uv run curtailment-ingest sync --help # CLI de ingestão (ONS S3 + CCEE CKAN)
 ## Verificação Local
 
 ```bash
-just verify                  # suíte completa (Python + solo_kit + --strict-prose --strict-open)
+just verify                  # suíte completa (Python + dbt build + SQLFluff + solo_kit + --strict-prose --strict-open)
 just status                  # fonte única: etapas, ADRs, P-XX, [ABERTO] e contratos
 just kit-test                # testes do utilitário solo_kit (stdlib pura)
 just check --strict-prose    # valida links, âncoras, comandos just, e/ou, ADRs, STTM e ODCS

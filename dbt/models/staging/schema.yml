@@ -1,0 +1,71 @@
+version: 2
+
+models:
+  - name: stg_ons_curtailment
+    description: "Restrição semi-horária (30 min, BRT naive) normalizada de ONS EOL e UFV."
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - fonte
+              - id_ons
+              - din_instante
+    columns:
+      - name: fonte
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["EOL", "UFV"]
+      - name: id_subsistema
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["N", "NE", "SE", "S"]
+      - name: id_ons
+        data_tests:
+          - not_null
+      - name: din_instante
+        data_tests:
+          - not_null
+      - name: cod_razaorestricao
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ENE", "CNF", "REL", "PAR", "OUT", "SEM_RESTRICAO"]
+      - name: is_restricted
+        data_tests:
+          - not_null
+      - name: has_telemetry_gap
+        data_tests:
+          - not_null
+      - name: geracao_mwh
+        data_tests:
+          - not_null
+
+  - name: stg_ccee_pld_horario
+    description: "PLD horário normalizado da CCEE (N/NE/SE/S, HORA 0..23 em BRT)."
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - id_subsistema
+              - data_hora_brt
+    columns:
+      - name: id_subsistema
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["N", "NE", "SE", "S"]
+      - name: data_hora_brt
+        data_tests:
+          - not_null
+      - name: hora
+        data_tests:
+          - not_null
+      - name: pld_hora_rs_mwh
+        data_tests:
+          - not_null

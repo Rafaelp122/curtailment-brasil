@@ -60,7 +60,7 @@
 | --- | --- |
 | **Nome do KPI** | Erro de Perfil Horário (`eps_perfil_rs`) e `PLD Médio Cortado` (`pld_medio_cortado_rs_mwh`) |
 | **Tipo** | `derivada` (não aditiva — recalcular por recorte de `N` horas) |
-| **Fórmula exata** | CTE pré-agregada em `(janela_tipo, competencia, id_subsistema, fonte, data_hora_brt)` com `C_h = SUM(corte_mwh_hora)` e `P_h = pld_hora_rs_mwh` (unicidade do PLD checada na hora): `v_real_rs = SUM(C_h * P_h)`; `v_unif_rs = SUM(C_h) * AVG(P_h)`; `eps_perfil_rs = ROUND(SUM(C_h) * AVG(P_h) - SUM(C_h * P_h), 2)`; `pld_medio_cortado_rs_mwh = SUM(C_h * P_h) / NULLIF(SUM(C_h), 0)` |
+| **Fórmula exata** | CTE pré-agregada em `(janela_tipo, competencia, id_subsistema, fonte, data_hora_brt)` com `C_h = COALESCE(SUM(corte_mwh_hora), 0)` e `P_h = pld_hora_rs_mwh` (unicidade do PLD checada na hora): `v_real_rs = SUM(C_h * P_h)`; `v_unif_rs = SUM(C_h) * AVG(P_h)`; `eps_perfil_rs = ROUND(SUM(C_h) * AVG(P_h) - SUM(C_h * P_h), 2)`; `pld_medio_cortado_rs_mwh = SUM(C_h * P_h) / NULLIF(SUM(C_h), 0)` |
 | **Grão** | `janela_tipo` × `competencia` × `id_subsistema` × `fonte` (em `gold_aggregation_error`), sobre a série horária completa pré-agregada (`C_h = 0` incluído!) |
 | **Filtros obrigatórios** | Usar **`COVAR_POP`** (nunca `COVAR_SAMP`) após a CTE horária e incluir **todas** as `N` horas do recorte com `has_pld = TRUE` (inclusive horas sem corte) |
 | **Fonte oficial** | `gold_aggregation_error` (derivada de `gold_curtailment_hourly`) |

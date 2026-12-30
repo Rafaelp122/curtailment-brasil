@@ -1,0 +1,49 @@
+name: curtailment_brasil
+version: "0.1.0"
+config-version: 2
+
+profile: curtailment_brasil
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+snapshot-paths: ["snapshots"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  manifest_path: "tests/fixtures/dbt/manifest.jsonl"
+  raw_dir: "tests/fixtures/dbt/raw"
+
+seeds:
+  curtailment_brasil:
+    +schema: seeds
+    aneel_pld_limites:
+      +column_types:
+        ano: integer
+        ato_oficial: varchar
+        pld_min_rs_mwh: decimal(18,2)
+        pld_max_estrutural_rs_mwh: decimal(18,2)
+        pld_max_horario_rs_mwh: decimal(18,2)
+
+snapshots:
+  curtailment_brasil:
+    +target_schema: snapshots
+
+models:
+  curtailment_brasil:
+    staging:
+      +schema: silver
+      +materialized: table
+    intermediate:
+      +schema: silver
+      +materialized: view
+    marts:
+      +schema: gold
+      +materialized: table

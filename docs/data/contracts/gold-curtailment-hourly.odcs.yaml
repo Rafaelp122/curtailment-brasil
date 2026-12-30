@@ -3,7 +3,7 @@ kind: DataContract
 id: urn:datacontract:curtailment-brasil:gold_curtailment_hourly
 name: "gold_curtailment_hourly"
 version: 1.0.0
-status: draft
+status: active
 
 team:
   name: curtailment-brasil

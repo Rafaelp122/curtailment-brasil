@@ -55,12 +55,14 @@ check *args:
 kit-test:
     python3 -m unittest scripts/test_solo_kit.py -v
 
-# Executa verificação completa do projeto (Python, solo_kit e checagens estritas).
+# Executa verificação completa do projeto (Python, dbt, SQLFluff, solo_kit e checagens estritas).
 [group('Verificação')]
 verify:
     uv run --locked --extra analytics ruff check src tests
     uv run --locked --extra analytics basedpyright
     uv run --locked --extra analytics pytest -v
+    uv run --locked --extra analytics dbt build --project-dir dbt --profiles-dir dbt --target ci
+    uv run --locked --extra analytics sqlfluff lint --disable-progress-bar dbt/models dbt/tests dbt/snapshots
     python3 -m unittest scripts/test_solo_kit.py -v
     python3 scripts/solo_kit.py status
     python3 scripts/solo_kit.py check --strict-prose --strict-open

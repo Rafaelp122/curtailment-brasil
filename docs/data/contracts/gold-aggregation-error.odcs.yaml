@@ -3,7 +3,7 @@ kind: DataContract
 id: urn:datacontract:curtailment-brasil:gold_aggregation_error
 name: "gold_aggregation_error"
 version: 1.0.0
-status: draft
+status: active
 
 team:
   name: curtailment-brasil

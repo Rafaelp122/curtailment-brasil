@@ -50,7 +50,7 @@ DATASET_SPECS: dict[SourceName, DatasetSpec] = {
     ),
     "ccee_pld": DatasetSpec(
         "ccee_pld", "ccee", "csv", CCEE_ALLOWLIST_COLUMNS,
-        "pld_horario", r"pld_horario_(\d{4})$",
+        "pld_horario", r"^pld_horario_(\d{4})$",
     ),
 }
 

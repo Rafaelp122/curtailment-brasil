@@ -1,0 +1,110 @@
+version: 2
+
+models:
+  - name: gold_curtailment_hourly
+    description: "Fato horário de curtailment valorado pelo PLD horário do Submercado."
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - fonte
+              - id_ons
+              - data_hora_brt
+              - cod_razaorestricao
+    columns:
+      - name: fonte
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["EOL", "UFV"]
+      - name: id_ons
+        data_tests:
+          - not_null
+      - name: data_hora_brt
+        data_tests:
+          - not_null
+      - name: cod_razaorestricao
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ENE", "CNF", "REL", "PAR", "OUT", "SEM_RESTRICAO"]
+      - name: id_subsistema
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["N", "NE", "SE", "S"]
+      - name: is_dual_source_window
+        data_tests:
+          - not_null
+      - name: geracao_mwh_hora
+        data_tests:
+          - not_null
+      - name: n_telemetry_gap_slots
+        data_tests:
+          - not_null
+      - name: has_pld
+        data_tests:
+          - not_null
+
+  - name: gold_aggregation_error
+    description: "Mart mensal de decomposição de erro de perfil horário via COVAR_POP."
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - janela_tipo
+              - competencia
+              - id_subsistema
+              - fonte
+    columns:
+      - name: janela_tipo
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["dual_source", "eol_historico"]
+      - name: competencia
+        data_tests:
+          - not_null
+      - name: id_subsistema
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["N", "NE", "SE", "S"]
+      - name: fonte
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["EOL", "UFV"]
+      - name: n_horas
+        data_tests:
+          - not_null
+      - name: corte_mwh
+        data_tests:
+          - not_null
+      - name: geracao_mwh
+        data_tests:
+          - not_null
+      - name: pld_medio_simples_rs_mwh
+        data_tests:
+          - not_null
+      - name: v_real_rs
+        data_tests:
+          - not_null
+      - name: v_unif_rs
+        data_tests:
+          - not_null
+      - name: covar_pop_c_p
+        data_tests:
+          - not_null
+      - name: eps_perfil_rs
+        data_tests:
+          - not_null
+      - name: n_telemetry_gap_slots
+        data_tests:
+          - not_null

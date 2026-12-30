@@ -1,0 +1,29 @@
+version: 2
+
+snapshots:
+  - name: snap_pld_limites_aneel
+    description: "Histórico SCD Tipo 2 dos limites regulatórios anuais do PLD da ANEEL."
+    columns:
+      - name: ano
+        description: "Ano civil de vigência regulatória."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "dbt_valid_to is null"
+      - name: ato_oficial
+        description: "Referência do ato oficial da ANEEL."
+        data_tests:
+          - not_null
+      - name: pld_min_rs_mwh
+        description: "Piso anual do PLD em R$/MWh."
+        data_tests:
+          - not_null
+      - name: pld_max_estrutural_rs_mwh
+        description: "Teto estrutural anual do PLD em R$/MWh."
+        data_tests:
+          - not_null
+      - name: pld_max_horario_rs_mwh
+        description: "Teto horário anual do PLD em R$/MWh."
+        data_tests:
+          - not_null
