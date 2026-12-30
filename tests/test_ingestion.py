@@ -19,11 +19,17 @@ from ingestion.http import (
     validate_url,
 )
 from ingestion.manifest import latest_committed
-from ingestion.sources import CCEE_PACKAGE_SHOW, ONS_S3_BASE, sync_sources
-from ingestion.storage import ValidationResult, resolve_safe_path, validate_with_duckdb
+from ingestion.sources import CCEE_MIRROR_STATE, CCEE_RELEASE_BASE, ONS_S3_BASE, sync_sources
+from ingestion.storage import (
+    ValidationResult,
+    gunzip_bounded,
+    resolve_safe_path,
+    validate_with_duckdb,
+)
 from tests.factories.ingestion import (
     make_ccee_csv,
-    make_ccee_pkg_json,
+    make_ccee_gz_entry,
+    make_ccee_mirror_json,
     make_ons_parquet,
     make_s3_list_xml,
     make_settings,
@@ -34,21 +40,18 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 ONS_KEY = "dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_08.parquet"
 ONS_KEY_2 = "dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_09.parquet"
 ONS_URL = f"{ONS_S3_BASE}/{ONS_KEY}"
-CCEE_URL = "https://pda-download.ccee.org.br/2026/content"
+CCEE_URL = f"{CCEE_RELEASE_BASE}/dados-2026-12/pld_horario_2026.v1.csv.gz"
 ONS_XML_PAGE_1 = make_s3_list_xml([ONS_KEY])
-CCEE_PKG_JSON = make_ccee_pkg_json([
-    {
-        "name": "pld_historico_semanal_2001_2020",
-        "format": "CSV",
-        "url": "https://pda-download.ccee.org.br/old/content",
-    },
-    {
-        "name": "pld_horario_2026",
-        "format": "CSV",
-        "last_modified": "2026-06-09T16:37:15",
-        "url": CCEE_URL,
-    },
-])
+
+
+def _mirror_for(raw_bytes: bytes, *, sha256: str | None = None) -> tuple[bytes, bytes]:
+    gz_bytes, meta = make_ccee_gz_entry(
+        raw_bytes, anexo="pld_horario_2026.v1.csv.gz", sha256=sha256,
+    )
+    return gz_bytes, make_ccee_mirror_json({
+        "pld_historico_semanal_2001_2020": meta,
+        "pld_horario_2026": meta,
+    })
 
 
 def _ok_validator(_path: Path, _spec: object) -> ValidationResult:
@@ -177,6 +180,7 @@ def test_ons_revised_and_force_refresh(tmp_path: Path) -> None:
 @respx.mock
 def test_ephemeral_runner_materializes_missing_raw_files(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
+    gz_bytes, mirror_json = _mirror_for(b"CCEE_BYTES")
     respx.get(f"{ONS_S3_BASE}/").mock(return_value=httpx.Response(200, content=ONS_XML_PAGE_1))
     respx.get(ONS_URL).mock(
         return_value=httpx.Response(
@@ -185,8 +189,8 @@ def test_ephemeral_runner_materializes_missing_raw_files(tmp_path: Path) -> None
             headers={"ETag": '"e1"', "Last-Modified": "Wed, 23 Dec 2026 GMT"},
         )
     )
-    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
-    respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=b"CCEE_BYTES"))
+    respx.get(CCEE_MIRROR_STATE).mock(return_value=httpx.Response(200, content=mirror_json))
+    respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=gz_bytes))
 
     with httpx.Client() as raw:
         http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
@@ -207,16 +211,22 @@ def test_ephemeral_runner_materializes_missing_raw_files(tmp_path: Path) -> None
 @respx.mock
 def test_br03_and_br08_ccee_skips_head_and_detects_change_by_sha256(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
-    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
+    gz_v1, mirror_v1 = _mirror_for(b"v1")
+    mirror_route = respx.get(CCEE_MIRROR_STATE).mock(
+        return_value=httpx.Response(200, content=mirror_v1)
+    )
     head_route = respx.head(CCEE_URL).mock(return_value=httpx.Response(405))
-    csv_route = respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=b"v1"))
+    csv_route = respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=gz_v1))
 
     with httpx.Client() as raw:
         http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
         r1 = sync_sources(http, settings, sources=("ccee_pld",), validator=_ok_validator)
         assert r1[0].status == "ok"
+        assert r1[0].source_url == CCEE_URL
 
-        csv_route.mock(return_value=httpx.Response(200, content=b"v2"))
+        gz_v2, mirror_v2 = _mirror_for(b"v2")
+        mirror_route.mock(return_value=httpx.Response(200, content=mirror_v2))
+        csv_route.mock(return_value=httpx.Response(200, content=gz_v2))
         r2 = sync_sources(http, settings, sources=("ccee_pld",), validator=_ok_validator)
         assert r2[0].status == "revised"
         assert head_route.call_count == 0
@@ -230,8 +240,9 @@ def test_br03_and_br08_ccee_skips_head_and_detects_change_by_sha256(tmp_path: Pa
 @respx.mock
 def test_br04_and_br06_html_200_quarantined_and_keeps_good_file(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
-    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
-    csv_route = respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=b"GOOD_CSV"))
+    gz_good, mirror_good = _mirror_for(b"GOOD_CSV")
+    respx.get(CCEE_MIRROR_STATE).mock(return_value=httpx.Response(200, content=mirror_good))
+    csv_route = respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=gz_good))
 
     with httpx.Client() as raw:
         http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
@@ -248,6 +259,26 @@ def test_br04_and_br06_html_200_quarantined_and_keeps_good_file(tmp_path: Path) 
         assert r2[0].status == "quarantined"
         assert good_file.read_bytes() == b"GOOD_CSV"
         assert list((tmp_path / "quarantine/ccee_pld").glob("2026-*"))
+
+
+@respx.mock
+def test_ccee_mirror_sha_mismatch_and_gzip_bomb_blocked(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    gz_bytes, bad_mirror = _mirror_for(b"REAL_CSV", sha256="f" * 64)
+    respx.get(CCEE_MIRROR_STATE).mock(return_value=httpx.Response(200, content=bad_mirror))
+    respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=gz_bytes))
+    with httpx.Client() as raw:
+        http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
+        r = sync_sources(http, settings, sources=("ccee_pld",), validator=_ok_validator)
+    assert r[0].status == "quarantined"
+
+    gz_big, _ = make_ccee_gz_entry(b"A" * 1024)
+    gz_file = tmp_path / "bomb.csv.gz"
+    gz_file.write_bytes(gz_big)
+    out_file = tmp_path / "bomb.csv"
+    with pytest.raises(InvalidPayloadError, match="max_bytes"):
+        gunzip_bounded(gz_file, out_file, max_bytes=128)
+    assert not out_file.exists()
 
 
 @respx.mock
@@ -303,14 +334,17 @@ def test_s3_pagination_and_duplicate_competencia_rejected(tmp_path: Path) -> Non
         res = sync_sources(http, settings, sources=("ons_eol",), validator=_ok_validator)
     assert [e.competencia for e in res] == ["2025-08", "2025-09"]
 
-    dup_pkg = make_ccee_pkg_json([
-        {"name": "pld_horario_2026", "format": "CSV", "url": CCEE_URL},
-        {"name": "pld_horario_2026", "format": "CSV", "url": CCEE_URL},
-    ])
-    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=dup_pkg))
+    bad_mirror = make_ccee_mirror_json({
+        "pld_horario_2026": {
+            "release": "../evil",
+            "anexo": "pld_horario_2026.abc.csv.gz",
+            "sha256": "a" * 64,
+        },
+    })
+    respx.get(CCEE_MIRROR_STATE).mock(return_value=httpx.Response(200, content=bad_mirror))
     with httpx.Client() as raw:
         http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
-        with pytest.raises(InvalidPayloadError, match="duplicada"):
+        with pytest.raises(InvalidPayloadError, match="inválida"):
             sync_sources(http, settings, sources=("ccee_pld",), validator=_ok_validator)
 
 
@@ -319,10 +353,11 @@ def test_sync_with_real_duckdb_validator_and_static_fixture(tmp_path: Path) -> N
     settings = make_settings(tmp_path)
     ons_pq = make_ons_parquet(tmp_path / "src_ons.parquet")
     ccee_bytes = (FIXTURES_DIR / "pld_horario_sample.csv").read_bytes()
+    gz_bytes, mirror_json = _mirror_for(ccee_bytes)
     respx.get(f"{ONS_S3_BASE}/").mock(return_value=httpx.Response(200, content=ONS_XML_PAGE_1))
     respx.get(ONS_URL).mock(return_value=httpx.Response(200, content=ons_pq.read_bytes()))
-    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
-    respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=ccee_bytes))
+    respx.get(CCEE_MIRROR_STATE).mock(return_value=httpx.Response(200, content=mirror_json))
+    respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=gz_bytes))
 
     with httpx.Client() as raw:
         http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)

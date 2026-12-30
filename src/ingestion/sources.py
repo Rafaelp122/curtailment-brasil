@@ -16,8 +16,10 @@ from ingestion.config import DATASET_SPECS, DatasetSpec, Settings, SourceName
 from ingestion.http import InvalidPayloadError, SafeHttpClient
 
 ONS_S3_BASE = "https://ons-aws-prod-opendata.s3.amazonaws.com"
-CCEE_PACKAGE_SHOW = "https://dadosabertos.ccee.org.br/api/3/action/package_show"
+CCEE_MIRROR_STATE = "https://raw.githubusercontent.com/asymptora/dados/main/estado/ccee.json"
+CCEE_RELEASE_BASE = "https://github.com/asymptora/dados/releases/download"
 S3_NS = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
+SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +28,7 @@ class RemoteResource:
     competencia: str
     url: str
     filename: str
+    expected_sha256: str | None = None
 
 
 def _unique_sorted(items: list[RemoteResource]) -> list[RemoteResource]:
@@ -58,16 +61,25 @@ def list_ons_resources(client: SafeHttpClient, spec: DatasetSpec) -> list[Remote
 
 def list_ccee_resources(client: SafeHttpClient, spec: DatasetSpec) -> list[RemoteResource]:
     pattern = re.compile(spec.filename_pattern)
-    payload = json.loads(client.get_bytes(f"{CCEE_PACKAGE_SHOW}?id={spec.prefix_or_slug}"))
-    if not payload.get("success"):
-        raise InvalidPayloadError(f"CKAN retornou success=false para {spec.prefix_or_slug}")
-    items = [
-        RemoteResource(spec.name, m.group(1), str(res["url"]), f"{res['name']}.csv")
-        for res in payload.get("result", {}).get("resources", [])
-        if str(res.get("format", "")).upper() == "CSV"
-        and res.get("url")
-        and (m := pattern.search(str(res.get("name", ""))))
-    ]
+    payload = json.loads(client.get_bytes(CCEE_MIRROR_STATE))
+    arquivos = payload.get("arquivos")
+    if not isinstance(arquivos, dict):
+        raise InvalidPayloadError("estado/ccee.json sem objeto 'arquivos'")
+    items: list[RemoteResource] = []
+    for key, meta in arquivos.items():
+        if not (m := pattern.search(str(key))) or not isinstance(meta, dict):
+            continue
+        rel = str(meta.get("release", ""))
+        anexo = str(meta.get("anexo", ""))
+        sha = meta.get("sha256")
+        if (
+            not SAFE_SEGMENT.match(rel) or ".." in rel
+            or not SAFE_SEGMENT.match(anexo) or ".." in anexo or not anexo.endswith(".csv.gz")
+            or not isinstance(sha, str) or len(sha) != 64
+        ):
+            raise InvalidPayloadError(f"Entrada inválida em estado/ccee.json para {key}")
+        url = f"{CCEE_RELEASE_BASE}/{rel}/{anexo}"
+        items.append(RemoteResource(spec.name, m.group(1), url, f"{key}.csv", sha.lower()))
     return _unique_sorted(items)
 
 
@@ -109,10 +121,21 @@ def sync_sources(
                     results.append(entry)
                     continue
             tmp_p = final_p.with_suffix(f"{final_p.suffix}.tmp")
+            is_gz = res.url.endswith(".gz")
+            dl_p = final_p.with_suffix(f"{final_p.suffix}.gz.tmp") if is_gz else tmp_p
             try:
-                dl = client.stream_to_file(res.url, tmp_p)
+                dl = client.stream_to_file(res.url, dl_p)
+                if is_gz:
+                    actual_sha = storage.gunzip_bounded(dl_p, tmp_p, settings.max_bytes)
+                    dl_p.unlink(missing_ok=True)
+                else:
+                    actual_sha = dl.sha256
+                if res.expected_sha256 and actual_sha != res.expected_sha256:
+                    raise InvalidPayloadError(f"SHA-256 divergente do espelho em {res.filename}")
                 val = check_fn(tmp_p, spec)
             except InvalidPayloadError:
+                if is_gz and dl_p.exists():
+                    storage.quarantine_file(dl_p, quarantine_d, res.source, res.competencia)
                 storage.quarantine_file(tmp_p, quarantine_d, res.source, res.competencia)
                 entry = manifest.ManifestEntry(
                     rid, res.source, res.competencia, res.url, None, None,
@@ -122,21 +145,22 @@ def sync_sources(
                 results.append(entry)
                 continue
             etag, lm = (dl.etag, dl.last_modified) if spec.portal == "ons" else (None, None)
-            if not force_refresh and prev is not None and dl.sha256 == prev.local_sha256:
+            recorded_url = dl.final_url if spec.portal == "ons" else res.url
+            if not force_refresh and prev is not None and actual_sha == prev.local_sha256:
                 if final_p.is_file():
                     tmp_p.unlink(missing_ok=True)
                 else:
                     storage.atomic_replace(tmp_p, final_p)
                 status = "skipped"
-            elif prev is not None and prev.local_sha256 and dl.sha256 != prev.local_sha256:
+            elif prev is not None and prev.local_sha256 and actual_sha != prev.local_sha256:
                 storage.atomic_replace(tmp_p, final_p)
                 status = "revised"
             else:
                 storage.atomic_replace(tmp_p, final_p)
                 status = "ok"
             entry = manifest.ManifestEntry(
-                rid, res.source, res.competencia, dl.final_url, etag, lm,
-                dl.sha256, val.row_count, val.schema_hash, status, manifest.utc_now_iso(),
+                rid, res.source, res.competencia, recorded_url, etag, lm,
+                actual_sha, val.row_count, val.schema_hash, status, manifest.utc_now_iso(),
             )
             if status in {"ok", "revised"}:
                 committed[(res.source, res.competencia)] = entry
@@ -147,8 +171,8 @@ def sync_sources(
                 )
             if status == "revised" and prev is not None and prev.local_sha256:
                 manifest.append_revision(revisions_p, manifest.RevisionEntry(
-                    rid, res.source, res.competencia, prev.local_sha256, dl.sha256,
-                    dl.final_url, etag, lm, entry.fetched_at_utc,
+                    rid, res.source, res.competencia, prev.local_sha256, actual_sha,
+                    recorded_url, etag, lm, entry.fetched_at_utc,
                 ))
             manifest.append_manifest(manifest_p, entry)
             results.append(entry)

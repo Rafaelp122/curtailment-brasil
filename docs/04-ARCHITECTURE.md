@@ -9,7 +9,7 @@ Execução oficial da v1 em **runner efêmero do GitHub Actions** (zero arquivos
 ```mermaid
 flowchart LR
     ONS["ONS S3 Público (Parquet / HEAD+ETag)"] --> GHA["GitHub Actions Runner (src/ingestion)"]
-    CCEE["CCEE CKAN + Download (CSV / GET+SHA-256)"] --> GHA
+    CCEE["CCEE via asymptora/dados (Release .csv.gz + SHA-256)"] --> GHA
     PREV["Release anterior (manifest.jsonl)"] --> GHA
     GHA --> RAW[("Bronze: data/raw + manifest.jsonl + audit_revisions.jsonl")]
     GHA --> QUAR[("Artifact de quarentena em falha")]
@@ -39,7 +39,7 @@ Sem `adapters/`, sem `RepositoryPort` e sem `StateStoreProtocol`:
 | `http.py` | Cliente `httpx` com `https` obrigatório, validação de redirect e IP global, `Retry-After` com backoff e jitter, streaming com `max_bytes` e rejeição de HTML `200`. |
 | `manifest.py` | Leitura e escrita append-only de `manifest.jsonl` e detecção de divergência (`audit_revisions.jsonl`). |
 | `storage.py` | Validação de path (`is_relative_to`), gravação atômica (`.tmp` + `os.replace`), cálculo de `SHA-256` em stream, validação estrutural via `DuckDB` e quarentena. |
-| `sources.py` | Listagem do bucket S3 do ONS (`HEAD` como gatilho via `ETag`/`LastModified`) e resolução do pacote `pld_horario` na CCEE (`GET` direto, ignorando `HEAD 405` e `last_modified` defasado). |
+| `sources.py` | Listagem do bucket S3 do ONS (`HEAD` como gatilho via `ETag`/`LastModified`) e resolução do espelho `asymptora/dados` (`estado/ccee.json` + `.csv.gz` com `SHA-256` conferido). |
 | `cli.py` | Interface `argparse` (`sync`, `--source`, `--competencia`, `--force-refresh`) com exit codes `0`, `1` e `2`. |
 
 ## Mapa de Fronteiras e Integrações
@@ -48,7 +48,7 @@ Sem `adapters/`, sem `RepositoryPort` e sem `StateStoreProtocol`:
 | --- | --- | --- | --- | --- |
 | GitHub Actions / Usuário → CLI `src/ingestion` | Entrada | Flags (`argparse`) | Exit codes (`0`, `1`, `2`) + `--help` | [ingestao-idempotente.md](./specs/ingestao-idempotente.md) |
 | ONS S3 (`ons-aws-prod-opendata.s3.amazonaws.com`) → `src/ingestion` | Entrada | Lote HTTPS (`HEAD` gatilho + `GET` Parquet) | Allowlist explícita de `25` colunas + `bronze_manifest` | [bronze-manifest.odcs.yaml](./data/contracts/bronze-manifest.odcs.yaml) · [audit-revisions.odcs.yaml](./data/contracts/audit-revisions.odcs.yaml) |
-| CCEE (`dadosabertos.ccee.org.br` + `pda-download.ccee.org.br`) → `src/ingestion` | Entrada | Lote HTTPS (`package_show` + `GET` CSV `utf-8`, `;`, `.`) | Allowlist explícita de `6` colunas + `bronze_manifest` | [bronze-manifest.odcs.yaml](./data/contracts/bronze-manifest.odcs.yaml) · [audit-revisions.odcs.yaml](./data/contracts/audit-revisions.odcs.yaml) |
+| CCEE via espelho `asymptora/dados` (`raw.githubusercontent.com` + `github.com` / `release-assets.githubusercontent.com`) → `src/ingestion` | Entrada | Lote HTTPS (`estado/ccee.json` + `GET` `.csv.gz` original da CCEE, `CC BY 4.0` / `MIT`) | Allowlist explícita de `6` colunas + descompressão limitada a `max_bytes` + `SHA-256` vs `estado/ccee.json` + `bronze_manifest` | [bronze-manifest.odcs.yaml](./data/contracts/bronze-manifest.odcs.yaml) · [audit-revisions.odcs.yaml](./data/contracts/audit-revisions.odcs.yaml) |
 | Seed ANEEL (`dbt/seeds/`) → `dbt-duckdb` | Interna | CSV versionado no Git | `dbt test` + `dbt snapshot` (`SCD Tipo 2`, apenas `snap_pld_limites_aneel`) | [02-GLOSSARY.md](./02-GLOSSARY.md#referência-regulatória-mínima) |
 | `src/ingestion` → `dbt-duckdb` | Interna | Arquivos em `data/raw/<source>/<competencia>/` + `manifest.jsonl` *(no CI offline: `tests/fixtures/dbt/`)* | Esquema `STTM` + metadados `local_sha256`/`schema_hash`/`row_count` validados em `resolve_manifest_files` (rechecagem dos bytes em disco fica para o workflow da Fatia 3) + leitura guiada pelo último registro íntegro | [bus-matrix.md](./data/bus-matrix.md) |
 | `dbt-duckdb` → GitHub Releases e `analysis/` | Saída | Parquet Gold + `manifest.jsonl` + `audit_revisions.jsonl` + `SHA256SUMS.txt` | `dbt test` + `pytest` + `SQLFluff` | [01-VISION.md](./01-VISION.md) |
@@ -56,7 +56,7 @@ Sem `adapters/`, sem `RepositoryPort` e sem `StateStoreProtocol`:
 ### Comportamentos Reais Verificados na Spike ([relatório](./spikes/2026-12-28-ons-ccee-profiling.md))
 
 - **ONS S3:** `63` Parquets eólicos (`210,1 MB`, `2021_10`–`2026_12`, `6/63` `ETag` multipart `-2`) e `33` fotovoltaicos (`38,0 MB`, `2024_04`–`2026_12`, `0/33` multipart). `HEAD` retorna `200`, `If-None-Match` retorna `304`, e `LastModified = 2026-12-23` aparece em `60/60` eólicos e `30/30` solares até `2026-09`.
-- **CCEE CKAN:** `HEAD` em `pda-download.ccee.org.br` retorna **`405`**; `last_modified` do CKAN para `pld_horario_2026` marca `2026-06-09` embora o CSV já contenha dados até `2026-12-29` (`34.848` linhas, `1,02 MB`). A ingestão da CCEE ignora `HEAD` e `last_modified` do CKAN e compara `SHA-256` local após `GET`.
+- **CCEE (`asymptora/dados`):** no smoke real de `2026-12-30` (`run 52681966641`), `dadosabertos.ccee.org.br` e `pda-download.ccee.org.br` retornaram `HTTP/2 403` da Akamai CDN (`akamai-grn`) para clientes HTTP não-navegador. A ingestão passou a ler `estado/ccee.json` e os `.csv.gz` brutos originais da CCEE publicados em Releases de `asymptora/dados` (`MIT` / `CC BY 4.0`), validando `max_bytes` na descompressão e conferindo `SHA-256` local contra `estado/ccee.json`.
 - **Join ONS × CCEE:** `din_instante` do ONS é `TIMESTAMP` naive já em `America/Sao_Paulo` (**não** converter de UTC para BRT). `LEFT JOIN` defensivo em `(id_subsistema, data_hora_brt)` (`CAST(HORA AS INTEGER)` cobrindo `'00'` e `'0'`, `SUBMERCADO` mapeado para `N`/`NE`/`SE`/`S`) com flag `has_pld`; teste singular exige `100%` de cobertura nos meses fechados.
 - **Schema drift e nulos:** allowlist explícita das `25` colunas do ONS (sem `union_by_name=true` cego) e flag `has_telemetry_gap` quando intervalo restrito traz `GNRaf` e `Geração de Referência Final` nulos (`0,43%` a `21,63%` por motivo nas amostras da spike).
 
@@ -68,7 +68,7 @@ Sem `adapters/`, sem `RepositoryPort` e sem `StateStoreProtocol`:
 | `RNF-02` | Segurança | URL maliciosa em metadados CKAN, redirect interno ou *path traversal* | `100%` bloqueado (`https` + allowlist de hosts em todo redirect + IP global + `is_relative_to`) e zero segredos ou PII no repo | Testes unitários com `respx` e `tmp_path` |
 | `RNF-03` | Confiabilidade | HTTP `200` com HTML falso, CSV/Parquet truncado, coluna fora da allowlist ou falha `429`/`5xx` (inclusive throttling a IP americano no Actions) | Arquivo inválido movido para `data/quarantine/` preservando a última versão íntegra; retry limitado com `Retry-After` e jitter; gravação atômica (`.tmp` + `os.replace`); identidade via `SHA-256` local | Testes unitários de falha, smoke real no GitHub Actions e reexecução idempotente |
 | `RNF-04` | Desempenho | Download em streaming e execução offline de CI (`pytest`, `SQLFluff`, `dbt build` em fixtures) | Teto configurável de bytes por arquivo (`50 MB` padrão na v1; maior Parquet v1 tem `5,7 MB`) e suíte offline completa em até `60 s` | Medição local e tempo do job no GitHub Actions |
-| `RNF-05` | Manutenção | Retomada do código após `90` dias sem contexto prévio | Setup em até `10 min` via `uv sync --locked --extra analytics` (Python `3.12` via `.python-version`, local ou Codespaces); `src/ingestion/` plano com até `700` linhas totais (`696` linhas na Fatia 1) e zero `pandas`, `polars` ou `pyarrow` diretos em `[project].dependencies` | Execução limpa via `uv` e revisão de módulos |
+| `RNF-05` | Manutenção | Retomada do código após `90` dias sem contexto prévio | Setup em até `10 min` via `uv sync --locked --extra analytics` (Python `3.12` via `.python-version`, local ou Codespaces); `src/ingestion/` plano (`742` linhas após espelho `asymptora/dados` `.csv.gz` com `gunzip_bounded`) e zero `pandas`, `polars` ou `pyarrow` diretos em `[project].dependencies` | Execução limpa via `uv` e revisão de módulos |
 
 ## Operação e Runbook Mínimo
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -28,8 +30,27 @@ def make_s3_list_xml(
     ).encode()
 
 
-def make_ccee_pkg_json(resources: list[dict[str, Any]]) -> bytes:
-    return json.dumps({"success": True, "result": {"resources": resources}}).encode("utf-8")
+def make_ccee_mirror_json(
+    entries: dict[str, dict[str, Any]],
+) -> bytes:
+    return json.dumps({"arquivos": entries}).encode("utf-8")
+
+
+def make_ccee_gz_entry(
+    raw_bytes: bytes,
+    *,
+    release: str = "dados-2026-12",
+    anexo: str | None = None,
+    sha256: str | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    gz_bytes = gzip.compress(raw_bytes, mtime=0)
+    return gz_bytes, {
+        "release": release,
+        "anexo": anexo or f"pld_horario_2026.{digest[:12]}.csv.gz",
+        "sha256": sha256 or digest,
+        "bytes": len(raw_bytes),
+    }
 
 
 def make_ons_sql_exprs(overrides: dict[str, str] | None = None) -> str:

@@ -133,6 +133,20 @@ def test_export_release_parquets_checksums_and_summary(tmp_path: Path) -> None:
     assert "eol_historico" in summary
     assert "ESS" in summary
 
+    report_out = tmp_path / "analysis" / "README.md"
+    rep_info = publish_pipeline.render_report(out_dir, tag="data-v2026-12-30", out_path=report_out)
+    assert rep_info["committed"] == 7
+    report_md = report_out.read_text(encoding="utf-8")
+    assert "data-v2026-12-30" in report_md
+    assert "dual_source" in report_md
+    assert "eol_historico" in report_md
+    assert "xychart-beta" in report_md
+    assert "RO-AO.BR.13" in report_md
+    assert "sha256sum -c SHA256SUMS.txt" in report_md
+    assert "ESS" in report_md
+    assert "PAR" in report_md
+    assert "[ABERTO]" not in report_md
+
     con = duckdb.connect(str(db_path))
     try:
         pq = str(out_dir / "gold_aggregation_error.parquet").replace("'", "''")

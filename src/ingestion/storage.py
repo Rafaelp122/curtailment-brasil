@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import os
 import shutil
@@ -91,3 +92,22 @@ def quarantine_file(tmp_path: Path, quarantine_dir: Path, source: str, competenc
 def atomic_replace(tmp_path: Path, final_path: Path) -> None:
     final_path.parent.mkdir(parents=True, exist_ok=True)
     os.replace(tmp_path, final_path)
+
+
+def gunzip_bounded(gz_path: Path, dest_path: Path, max_bytes: int) -> str:
+    hasher, total = hashlib.sha256(), 0
+    try:
+        with gzip.open(gz_path, "rb") as src, dest_path.open("wb") as dst:
+            while chunk := src.read(65536):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise InvalidPayloadError(f"Gzip descomprimido excedeu max_bytes={max_bytes}")
+                hasher.update(chunk)
+                dst.write(chunk)
+    except InvalidPayloadError:
+        dest_path.unlink(missing_ok=True)
+        raise
+    except (OSError, EOFError) as exc:
+        dest_path.unlink(missing_ok=True)
+        raise InvalidPayloadError(f"Gzip inválido em {gz_path.name}: {exc}") from exc
+    return hasher.hexdigest()
