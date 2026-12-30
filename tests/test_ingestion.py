@@ -1,17 +1,16 @@
-"""Testes offline da Fatia 1 (src/ingestion/) cobrindo BR-01..BR-08 e ADR 0001."""
+"""Testes offline da ingestão (BR-01..BR-08, ADR 0001 e runner efêmero)."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import duckdb
 import httpx
 import pytest
 import respx
 
 from ingestion.cli import main as cli_main
-from ingestion.config import DATASET_SPECS, ONS_ALLOWLIST_COLUMNS, Settings
+from ingestion.config import DATASET_SPECS
 from ingestion.http import (
     InvalidPayloadError,
     PortalUnavailableError,
@@ -19,47 +18,37 @@ from ingestion.http import (
     SecurityValidationError,
     validate_url,
 )
+from ingestion.manifest import latest_committed
 from ingestion.sources import CCEE_PACKAGE_SHOW, ONS_S3_BASE, sync_sources
 from ingestion.storage import ValidationResult, resolve_safe_path, validate_with_duckdb
+from tests.factories.ingestion import (
+    make_ccee_csv,
+    make_ccee_pkg_json,
+    make_ons_parquet,
+    make_s3_list_xml,
+    make_settings,
+)
 
 PUBLIC_RESOLVER = lambda _host: ["93.184.216.34"]  # noqa: E731
-
-ONS_XML_PAGE_1 = b"""<?xml version="1.0" encoding="UTF-8"?>
-<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
-  <IsTruncated>false</IsTruncated>
-  <Contents>
-    <Key>dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_08.parquet</Key>
-  </Contents>
-</ListBucketResult>
-"""
-
-CCEE_PKG_JSON = json.dumps(
-    {
-        "success": True,
-        "result": {
-            "resources": [
-                {
-                    "name": "pld_historico_semanal_2001_2020",
-                    "format": "CSV",
-                    "url": "https://pda-download.ccee.org.br/old/content",
-                },
-                {
-                    "name": "pld_horario_2026",
-                    "format": "CSV",
-                    "last_modified": "2026-06-09T16:37:15",
-                    "url": "https://pda-download.ccee.org.br/2026/content",
-                },
-            ]
-        },
-    }
-).encode()
-
-ONS_URL = f"{ONS_S3_BASE}/dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_08.parquet"
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+ONS_KEY = "dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_08.parquet"
+ONS_KEY_2 = "dataset/restricao_coff_eolica_tm/RESTRICAO_COFF_EOLICA_2025_09.parquet"
+ONS_URL = f"{ONS_S3_BASE}/{ONS_KEY}"
 CCEE_URL = "https://pda-download.ccee.org.br/2026/content"
-
-
-def _make_settings(tmp_path: Path, max_bytes: int = 1024 * 1024) -> Settings:
-    return Settings(data_dir=tmp_path, raw_dir=tmp_path / "raw", max_bytes=max_bytes)
+ONS_XML_PAGE_1 = make_s3_list_xml([ONS_KEY])
+CCEE_PKG_JSON = make_ccee_pkg_json([
+    {
+        "name": "pld_historico_semanal_2001_2020",
+        "format": "CSV",
+        "url": "https://pda-download.ccee.org.br/old/content",
+    },
+    {
+        "name": "pld_horario_2026",
+        "format": "CSV",
+        "last_modified": "2026-06-09T16:37:15",
+        "url": CCEE_URL,
+    },
+])
 
 
 def _ok_validator(_path: Path, _spec: object) -> ValidationResult:
@@ -80,7 +69,9 @@ def test_br01_blocks_non_https_disallowed_host_and_private_ip() -> None:
 @respx.mock
 def test_br01_blocks_ssrf_redirect(tmp_path: Path) -> None:
     respx.get(ONS_URL).mock(
-        return_value=httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
+        return_value=httpx.Response(
+            302, headers={"Location": "http://169.254.169.254/latest/meta-data/"}
+        )
     )
     with httpx.Client() as raw:
         http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
@@ -95,7 +86,7 @@ def test_path_traversal_blocked(tmp_path: Path) -> None:
 
 @respx.mock
 def test_ons_head_skip_and_etag_change_same_sha256_skips_revision(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
+    settings = make_settings(tmp_path)
     respx.get(f"{ONS_S3_BASE}/").mock(return_value=httpx.Response(200, content=ONS_XML_PAGE_1))
     get_route = respx.get(ONS_URL).mock(
         return_value=httpx.Response(
@@ -137,12 +128,85 @@ def test_ons_head_skip_and_etag_change_same_sha256_skips_revision(tmp_path: Path
         )
         third = sync_sources(http, settings, sources=("ons_eol",), validator=_ok_validator)
         assert third[0].status == "skipped"
+        assert get_route.call_count == 2
+        assert not (tmp_path / "audit_revisions.jsonl").exists()
+
+        # 4ª execução: ETag novo foi absorvido -> volta a pular apenas com HEAD (sem re-download)
+        fourth = sync_sources(http, settings, sources=("ons_eol",), validator=_ok_validator)
+        assert fourth[0].status == "skipped"
+        assert get_route.call_count == 2
+
+
+@respx.mock
+def test_ons_revised_and_force_refresh(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    respx.get(f"{ONS_S3_BASE}/").mock(return_value=httpx.Response(200, content=ONS_XML_PAGE_1))
+    get_route = respx.get(ONS_URL).mock(
+        return_value=httpx.Response(
+            200, content=b"V1", headers={"ETag": '"e1"', "Last-Modified": "Mon, 01 Dec 2026 GMT"}
+        )
+    )
+    respx.head(ONS_URL).mock(
+        return_value=httpx.Response(
+            200, headers={"ETag": '"e2"', "Last-Modified": "Tue, 02 Dec 2026 GMT"}
+        )
+    )
+    with httpx.Client() as raw:
+        http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
+        r1 = sync_sources(http, settings, sources=("ons_eol",), validator=_ok_validator)
+        assert r1[0].status == "ok"
+
+        get_route.mock(
+            return_value=httpx.Response(
+                200,
+                content=b"V2",
+                headers={"ETag": '"e2"', "Last-Modified": "Tue, 02 Dec 2026 GMT"},
+            )
+        )
+        r2 = sync_sources(http, settings, sources=("ons_eol",), validator=_ok_validator)
+        assert r2[0].status == "revised"
+        assert (tmp_path / "audit_revisions.jsonl").is_file()
+
+        r3 = sync_sources(
+            http, settings, sources=("ons_eol",), force_refresh=True, validator=_ok_validator
+        )
+        assert r3[0].status == "ok"
+        assert get_route.call_count == 3
+
+
+@respx.mock
+def test_ephemeral_runner_materializes_missing_raw_files(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    respx.get(f"{ONS_S3_BASE}/").mock(return_value=httpx.Response(200, content=ONS_XML_PAGE_1))
+    respx.get(ONS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            content=b"ONS_BYTES",
+            headers={"ETag": '"e1"', "Last-Modified": "Wed, 23 Dec 2026 GMT"},
+        )
+    )
+    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
+    respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=b"CCEE_BYTES"))
+
+    with httpx.Client() as raw:
+        http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
+        sync_sources(http, settings, validator=_ok_validator)
+
+        ons_file = tmp_path / "raw/ons_eol/2025-08/RESTRICAO_COFF_EOLICA_2025_08.parquet"
+        ccee_file = tmp_path / "raw/ccee_pld/2026/pld_horario_2026.csv"
+        ons_file.unlink()
+        ccee_file.unlink()
+
+        rerun = sync_sources(http, settings, validator=_ok_validator)
+        assert [e.status for e in rerun] == ["skipped", "skipped"]
+        assert ons_file.read_bytes() == b"ONS_BYTES"
+        assert ccee_file.read_bytes() == b"CCEE_BYTES"
         assert not (tmp_path / "audit_revisions.jsonl").exists()
 
 
 @respx.mock
 def test_br03_and_br08_ccee_skips_head_and_detects_change_by_sha256(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
+    settings = make_settings(tmp_path)
     respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
     head_route = respx.head(CCEE_URL).mock(return_value=httpx.Response(405))
     csv_route = respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=b"v1"))
@@ -165,7 +229,7 @@ def test_br03_and_br08_ccee_skips_head_and_detects_change_by_sha256(tmp_path: Pa
 
 @respx.mock
 def test_br04_and_br06_html_200_quarantined_and_keeps_good_file(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
+    settings = make_settings(tmp_path)
     respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
     csv_route = respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=b"GOOD_CSV"))
 
@@ -200,7 +264,7 @@ def test_br05_max_bytes_aborts_and_removes_tmp(tmp_path: Path) -> None:
 
 
 @respx.mock
-def test_retry_after_on_429_and_exhaustion(tmp_path: Path) -> None:
+def test_retry_after_on_429_and_exhaustion() -> None:
     waits: list[float] = []
     route = respx.get(CCEE_URL).mock(
         side_effect=[
@@ -223,29 +287,138 @@ def test_retry_after_on_429_and_exhaustion(tmp_path: Path) -> None:
             http.get_bytes(ONS_URL)
 
 
-def test_duckdb_validation_allowlist_parquet_and_csv(tmp_path: Path) -> None:
-    con = duckdb.connect()
-    cols_sql = ", ".join(f"'x' AS {c}" for c in ONS_ALLOWLIST_COLUMNS)
-    good_pq = tmp_path / "good.parquet"
-    bad_pq = tmp_path / "bad.parquet"
-    con.execute(f"COPY (SELECT {cols_sql}) TO '{good_pq}' (FORMAT PARQUET)")
-    con.execute(f"COPY (SELECT {cols_sql}, 'y' AS extra_col) TO '{bad_pq}' (FORMAT PARQUET)")
-    con.close()
+@respx.mock
+def test_s3_pagination_and_duplicate_competencia_rejected(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    p1 = make_s3_list_xml([ONS_KEY], truncated=True, next_token="tok2")
+    p2 = make_s3_list_xml([ONS_KEY_2])
+    respx.get(f"{ONS_S3_BASE}/").mock(
+        side_effect=[httpx.Response(200, content=p1), httpx.Response(200, content=p2)]
+    )
+    respx.get(ONS_URL).mock(return_value=httpx.Response(200, content=b"A"))
+    respx.get(f"{ONS_S3_BASE}/{ONS_KEY_2}").mock(return_value=httpx.Response(200, content=b"B"))
 
-    res = validate_with_duckdb(good_pq, DATASET_SPECS["ons_eol"])
-    assert res.row_count == 1
-    assert len(res.schema_hash) == 64
+    with httpx.Client() as raw:
+        http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
+        res = sync_sources(http, settings, sources=("ons_eol",), validator=_ok_validator)
+    assert [e.competencia for e in res] == ["2025-08", "2025-09"]
 
+    dup_pkg = make_ccee_pkg_json([
+        {"name": "pld_horario_2026", "format": "CSV", "url": CCEE_URL},
+        {"name": "pld_horario_2026", "format": "CSV", "url": CCEE_URL},
+    ])
+    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=dup_pkg))
+    with httpx.Client() as raw:
+        http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
+        with pytest.raises(InvalidPayloadError, match="duplicada"):
+            sync_sources(http, settings, sources=("ccee_pld",), validator=_ok_validator)
+
+
+@respx.mock
+def test_sync_with_real_duckdb_validator_and_static_fixture(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    ons_pq = make_ons_parquet(tmp_path / "src_ons.parquet")
+    ccee_bytes = (FIXTURES_DIR / "pld_horario_sample.csv").read_bytes()
+    respx.get(f"{ONS_S3_BASE}/").mock(return_value=httpx.Response(200, content=ONS_XML_PAGE_1))
+    respx.get(ONS_URL).mock(return_value=httpx.Response(200, content=ons_pq.read_bytes()))
+    respx.get(CCEE_PACKAGE_SHOW).mock(return_value=httpx.Response(200, content=CCEE_PKG_JSON))
+    respx.get(CCEE_URL).mock(return_value=httpx.Response(200, content=ccee_bytes))
+
+    with httpx.Client() as raw:
+        http = SafeHttpClient(raw, resolver=PUBLIC_RESOLVER, sleep_fn=lambda _s: None)
+        res = sync_sources(http, settings)
+    assert [(e.source, e.status, e.row_count) for e in res] == [
+        ("ons_eol", "ok", 1),
+        ("ccee_pld", "ok", 5),
+    ]
+
+
+def test_duckdb_validation_allowlist_types_empty_and_domain(tmp_path: Path) -> None:
+    good_pq = make_ons_parquet(tmp_path / "good.parquet")
+    extra_pq = make_ons_parquet(tmp_path / "extra.parquet", extra_col=True)
+    empty_pq = make_ons_parquet(tmp_path / "empty.parquet", empty=True)
+    bad_type_pq = make_ons_parquet(
+        tmp_path / "bad_type.parquet", overrides={"val_geracao": "'abc'"},
+    )
+
+    assert validate_with_duckdb(good_pq, DATASET_SPECS["ons_eol"]).row_count == 1
     with pytest.raises(InvalidPayloadError, match="extra_col"):
-        validate_with_duckdb(bad_pq, DATASET_SPECS["ons_eol"])
+        validate_with_duckdb(extra_pq, DATASET_SPECS["ons_eol"])
+    with pytest.raises(InvalidPayloadError, match="vazio"):
+        validate_with_duckdb(empty_pq, DATASET_SPECS["ons_eol"])
+    with pytest.raises(InvalidPayloadError, match="Tipo inválido"):
+        validate_with_duckdb(bad_type_pq, DATASET_SPECS["ons_eol"])
 
     good_csv = tmp_path / "pld.csv"
-    good_csv.write_text(
-        "MES_REFERENCIA;SUBMERCADO;PERIODO_COMERCIALIZACAO;DIA;HORA;PLD_HORA\n"
-        "202508;NORDESTE;1;01;0;306.74\n",
+    good_csv.write_bytes(make_ccee_csv())
+    assert validate_with_duckdb(good_csv, DATASET_SPECS["ccee_pld"]).row_count == 1
+
+    bad_hora = tmp_path / "bad_hora.csv"
+    bad_hora.write_bytes(make_ccee_csv([
+        {
+            "MES_REFERENCIA": "202508",
+            "SUBMERCADO": "NORDESTE",
+            "PERIODO_COMERCIALIZACAO": "1",
+            "DIA": "01",
+            "HORA": "99",
+            "PLD_HORA": "306.74",
+        }
+    ]))
+    with pytest.raises(InvalidPayloadError, match="Domínio inválido"):
+        validate_with_duckdb(bad_hora, DATASET_SPECS["ccee_pld"])
+
+    bad_pld = tmp_path / "bad_pld.csv"
+    bad_pld.write_bytes(make_ccee_csv([
+        {
+            "MES_REFERENCIA": "202508",
+            "SUBMERCADO": "NORDESTE",
+            "PERIODO_COMERCIALIZACAO": "1",
+            "DIA": "01",
+            "HORA": "0",
+            "PLD_HORA": "ABC",
+        }
+    ]))
+    with pytest.raises(InvalidPayloadError, match="Domínio inválido"):
+        validate_with_duckdb(bad_pld, DATASET_SPECS["ccee_pld"])
+
+
+def test_manifest_tolerates_extra_fields(tmp_path: Path) -> None:
+    manifest_p = tmp_path / "manifest.jsonl"
+    manifest_p.write_text(
+        json.dumps({
+            "run_id": "r1",
+            "source": "ons_eol",
+            "competencia": "2025-08",
+            "source_url": ONS_URL,
+            "remote_etag": "e1",
+            "remote_last_modified": "Wed, 23 Dec 2026 GMT",
+            "local_sha256": "a" * 64,
+            "row_count": 10,
+            "schema_hash": "b" * 64,
+            "status": "ok",
+            "fetched_at_utc": "2026-12-28T00:00:00Z",
+            "future_field": "ignored",
+        }) + "\n",
         encoding="utf-8",
     )
-    assert validate_with_duckdb(good_csv, DATASET_SPECS["ccee_pld"]).row_count == 1
+    committed = latest_committed(manifest_p)
+    assert committed[("ons_eol", "2025-08")].remote_etag == "e1"
+
+
+def test_cli_includes_github_run_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_RUN_ID", "999")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    captured: dict[str, str | None] = {}
+
+    def _fake_sync(*_args: object, **kwargs: object) -> list[object]:
+        captured["run_id"] = kwargs.get("run_id")  # type: ignore[assignment]
+        return []
+
+    monkeypatch.setattr("ingestion.cli.sync_sources", _fake_sync)
+    assert cli_main(["sync", "--source", "ccee_pld", "--data-dir", str(tmp_path)]) == 0
+    assert captured["run_id"] == "gha-999-2"
 
 
 def test_cli_invalid_args_returns_2() -> None:
