@@ -17,7 +17,7 @@ jobs:
       - name: Sync environment (locked + analytics)
         run: uv sync --locked --extra analytics
       - name: Lint Python (ruff)
-        run: uv run --no-sync ruff check src tests
+        run: uv run --no-sync ruff check src tests scripts/publish_pipeline.py
       - name: Typecheck Python (basedpyright)
         run: uv run --no-sync basedpyright
       - name: Run Python offline tests

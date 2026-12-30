@@ -1,0 +1,136 @@
+name: publish-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_refresh:
+        description: "Forçar re-download ignorando HEAD/ETag no ONS"
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: "Validar ingestão + dbt + export sem publicar GitHub Release"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CURTAILMENT_DATA_DIR: ${{ github.workspace }}/data
+      CURTAILMENT_RAW_DIR: ${{ github.workspace }}/data/raw
+      DBT_DUCKDB_PATH: ${{ github.workspace }}/data/curtailment.duckdb
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync environment (locked + analytics)
+        run: uv sync --locked --extra analytics
+
+      - name: Prepare workspace directories
+        run: mkdir -p data/raw data/quarantine release
+
+      - name: Restore manifest and audit trail from latest data-v* Release
+        run: |
+          PREV_TAG=$(gh release list --limit 20 --json tagName \
+            --jq 'map(select(.tagName | startswith("data-v"))) | .[0].tagName // ""')
+          if [ -n "$PREV_TAG" ]; then
+            echo "Restaurando estado de $PREV_TAG"
+            gh release download "$PREV_TAG" --pattern "manifest.jsonl" --dir data --clobber || true
+            gh release download "$PREV_TAG" --pattern "audit_revisions.jsonl" --dir data --clobber || true
+          else
+            echo "Nenhuma Release data-v* anterior encontrada; iniciando carga inicial."
+          fi
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          TAG="data-v$(date -u +%Y-%m-%d)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Ingest ONS S3 and CCEE CKAN
+        env:
+          INPUT_FORCE: ${{ inputs.force_refresh }}
+        run: |
+          ARGS=(sync --source all --data-dir "$CURTAILMENT_DATA_DIR")
+          if [ "$INPUT_FORCE" = "true" ]; then
+            ARGS+=(--force-refresh)
+          fi
+          uv run --no-sync curtailment-ingest "${ARGS[@]}"
+
+      - name: Verify quarantine and local SHA-256 before dbt
+        run: |
+          uv run --no-sync python scripts/publish_pipeline.py verify-raw \
+            --data-dir "$CURTAILMENT_DATA_DIR" \
+            --raw-dir "$CURTAILMENT_RAW_DIR" \
+            --run-id "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - name: Build and test dbt (prod)
+        run: |
+          uv run --no-sync dbt build \
+            --project-dir dbt \
+            --profiles-dir dbt \
+            --target prod \
+            --vars "{\"manifest_path\":\"${CURTAILMENT_DATA_DIR}/manifest.jsonl\",\"raw_dir\":\"${CURTAILMENT_RAW_DIR}\"}"
+
+      - name: Export Gold Parquets and SHA256SUMS.txt
+        run: |
+          uv run --no-sync python scripts/publish_pipeline.py export-release \
+            --duckdb-path "$DBT_DUCKDB_PATH" \
+            --data-dir "$CURTAILMENT_DATA_DIR" \
+            --out-dir release \
+            --tag "${{ steps.meta.outputs.tag }}"
+          (cd release && sha256sum -c SHA256SUMS.txt)
+
+      - name: Upload diagnostics artifact on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            data/quarantine/
+            data/manifest.jsonl
+            data/audit_revisions.jsonl
+            dbt/logs/dbt.log
+
+      - name: Upload dry-run release artifact
+        if: inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-${{ steps.meta.outputs.tag }}-${{ github.run_id }}
+          retention-days: 7
+          path: release/
+
+      - name: Publish GitHub Release
+        if: ${{ !inputs.dry_run }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "ERRO: Release imutável $TAG já existe." >&2
+            exit 1
+          fi
+          gh release create "$TAG" \
+            release/gold_curtailment_hourly.parquet \
+            release/gold_aggregation_error.parquet \
+            release/manifest.jsonl \
+            release/audit_revisions.jsonl \
+            release/SHA256SUMS.txt \
+            --title "Snapshot analítico $TAG" \
+            --notes-file release/release_summary.md
