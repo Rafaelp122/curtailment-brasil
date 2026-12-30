@@ -231,20 +231,18 @@ def export_release(
         con.close()
 
     shutil.copy2(manifest_src, out_dir / "manifest.jsonl")
-    revisions_src = data_dir / "audit_revisions.jsonl"
-    revisions_dest = out_dir / "audit_revisions.jsonl"
-    if revisions_src.is_file():
-        shutil.copy2(revisions_src, revisions_dest)
-    else:
-        revisions_dest.write_text("", encoding="utf-8")
-    revision_count = len(_read_jsonl(revisions_dest))
-
     assets = [
         "gold_curtailment_hourly.parquet",
         "gold_aggregation_error.parquet",
         "manifest.jsonl",
-        "audit_revisions.jsonl",
     ]
+    revisions_src = data_dir / "audit_revisions.jsonl"
+    revisions_entries = _read_jsonl(revisions_src)
+    revision_count = len(revisions_entries)
+    # GitHub Releases rejeita assets de 0 bytes (HTTP 400 Bad Content-Length).
+    if revision_count > 0:
+        shutil.copy2(revisions_src, out_dir / "audit_revisions.jsonl")
+        assets.append("audit_revisions.jsonl")
     checksum_lines = [f"{_sha256_file(out_dir / name)}  {name}" for name in assets]
     (out_dir / "SHA256SUMS.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
 

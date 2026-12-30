@@ -126,11 +126,15 @@ jobs:
             echo "ERRO: Release imutável $TAG já existe." >&2
             exit 1
           fi
-          gh release create "$TAG" \
-            release/gold_curtailment_hourly.parquet \
-            release/gold_aggregation_error.parquet \
-            release/manifest.jsonl \
-            release/audit_revisions.jsonl \
-            release/SHA256SUMS.txt \
+          ASSETS=(
+            release/gold_curtailment_hourly.parquet
+            release/gold_aggregation_error.parquet
+            release/manifest.jsonl
+            release/SHA256SUMS.txt
+          )
+          if [ -s release/audit_revisions.jsonl ]; then
+            ASSETS+=(release/audit_revisions.jsonl)
+          fi
+          gh release create "$TAG" "${ASSETS[@]}" \
             --title "Snapshot analítico $TAG" \
             --notes-file release/release_summary.md
