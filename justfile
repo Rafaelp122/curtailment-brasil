@@ -58,7 +58,7 @@ kit-test:
 # Executa verificação completa do projeto (Python, dbt, SQLFluff, solo_kit e checagens estritas).
 [group('Verificação')]
 verify:
-    uv run --locked --extra analytics ruff check src tests
+    uv run --locked --extra analytics ruff check src tests scripts/publish_pipeline.py
     uv run --locked --extra analytics basedpyright
     uv run --locked --extra analytics pytest -v
     uv run --locked --extra analytics dbt build --project-dir dbt --profiles-dir dbt --target ci
