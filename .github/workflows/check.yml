@@ -22,6 +22,10 @@ jobs:
         run: uv run --no-sync basedpyright
       - name: Run Python offline tests
         run: uv run --no-sync pytest -v
+      - name: Build and test dbt (CI fixtures)
+        run: uv run --no-sync dbt build --project-dir dbt --profiles-dir dbt --target ci
+      - name: Lint SQL (SQLFluff)
+        run: uv run --no-sync sqlfluff lint --disable-progress-bar dbt/models dbt/tests dbt/snapshots
       - name: Run solo_kit unit tests (stdlib)
         run: python3 -m unittest scripts/test_solo_kit.py -v
       - name: Run solo_kit status

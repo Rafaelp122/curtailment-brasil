@@ -1,0 +1,11 @@
+curtailment_brasil:
+  target: ci
+  outputs:
+    ci:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', 'dbt/target/curtailment.duckdb') }}"
+      threads: 1
+    prod:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', 'data/curtailment.duckdb') }}"
+      threads: 1

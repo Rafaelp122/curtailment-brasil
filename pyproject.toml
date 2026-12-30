@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 analytics = [
+    "dbt-duckdb>=1.12.0",
     "duckdb>=1.1",
 ]
 
@@ -28,6 +29,8 @@ dev = [
     "pytest>=8",
     "respx>=0.22",
     "ruff>=0.8",
+    "sqlfluff>=4.6.1",
+    "sqlfluff-templater-dbt>=4.6.1",
 ]
 
 [tool.hatch.build.targets.wheel]

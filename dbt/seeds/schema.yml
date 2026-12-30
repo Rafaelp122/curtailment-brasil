@@ -1,0 +1,27 @@
+version: 2
+
+seeds:
+  - name: aneel_pld_limites
+    description: "Limites regulatórios anuais do PLD publicados pela ANEEL (2024–2026)."
+    columns:
+      - name: ano
+        description: "Ano civil de vigência regulatória."
+        data_tests:
+          - not_null
+          - unique
+      - name: ato_oficial
+        description: "Referência do ato oficial da ANEEL."
+        data_tests:
+          - not_null
+      - name: pld_min_rs_mwh
+        description: "Piso anual do PLD em R$/MWh."
+        data_tests:
+          - not_null
+      - name: pld_max_estrutural_rs_mwh
+        description: "Teto estrutural anual do PLD em R$/MWh."
+        data_tests:
+          - not_null
+      - name: pld_max_horario_rs_mwh
+        description: "Teto horário anual do PLD em R$/MWh."
+        data_tests:
+          - not_null
