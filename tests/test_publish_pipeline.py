@@ -122,7 +122,9 @@ def test_export_release_parquets_checksums_and_summary(tmp_path: Path) -> None:
     assert info["revision_count"] == 0
 
     sums = (out_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
-    assert len(sums) == 4
+    # Sem revisões: audit_revisions.jsonl (0 bytes) é omitido (GitHub rejeita HTTP 400).
+    assert len(sums) == 3
+    assert not (out_dir / "audit_revisions.jsonl").exists()
     for line in sums:
         expected_hash, name = line.split("  ", 1)
         assert _sha256(out_dir / name) == expected_hash
@@ -146,6 +148,19 @@ def test_export_release_parquets_checksums_and_summary(tmp_path: Path) -> None:
     assert "ESS" in report_md
     assert "PAR" in report_md
     assert "[ABERTO]" not in report_md
+
+    out_dir_rev = tmp_path / "release_with_rev"
+    (data_dir / "audit_revisions.jsonl").write_text(
+        json.dumps({"run_id": "r2", "source": "ccee_pld", "competencia": "2026"}) + "\n",
+        encoding="utf-8",
+    )
+    info_rev = publish_pipeline.export_release(
+        db_path, data_dir, out_dir_rev, tag="data-v2026-12-31", read_only=False
+    )
+    assert info_rev["revision_count"] == 1
+    assert (out_dir_rev / "audit_revisions.jsonl").is_file()
+    sums_rev = (out_dir_rev / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    assert len(sums_rev) == 4
 
     con = duckdb.connect(str(db_path))
     try:
