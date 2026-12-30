@@ -45,3 +45,9 @@ Propomos **Opção A**, porque:
 
 - Os testes de verificação listados em *Como Verificar* correspondem em `tests/test_ingestion.py` a `test_ons_head_skip_and_etag_change_same_sha256_skips_revision` e `test_br03_and_br08_ccee_skips_head_and_detects_change_by_sha256`.
 - O `dbt snapshot` (`SCD Tipo 2`) da v1 aplica-se apenas a `snap_pld_limites_aneel` (seed ANEEL); `audit_revisions.jsonl` já é log append-only imutável.
+
+## Nota de Atualização (2026-12-30)
+
+- No smoke real em GitHub Actions (`run 52681966641`), o `ONS S3` baixou `96/96` arquivos (`63` EOL + `33` UFV) sem erro em `~21 s`, mas `dadosabertos.ccee.org.br` e `pda-download.ccee.org.br` retornaram `HTTP/2 403` da Akamai CDN (`akamai-grn`) para clientes HTTP não-navegador tanto no runner quanto localmente (mesmo em `/robots.txt` e `/dataset/pld_horario`).
+- Sem contornar WAF nem fazer *spoofing*, a ingestão de `ccee_pld` passou a consumir os **arquivos originais `.csv.gz` da CCEE** espelhados em Releases públicas de [`asymptora/dados`](https://github.com/asymptora/dados) (`MIT` / `CC BY 4.0`, via `estado/ccee.json`), com allowlist restrita (`raw.githubusercontent.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`), descompressão limitada a `max_bytes` (`gunzip_bounded`) e conferência obrigatória do `SHA-256` descomprimido contra `estado/ccee.json` antes da validação `DuckDB`.
+- O `src/ingestion/` passou de `696` para `742` linhas para acomodar a descompressão `gzip` limitada e a verificação do hash do espelho (sem alterar a arquitetura plana).

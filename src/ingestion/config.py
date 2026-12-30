@@ -10,8 +10,10 @@ from typing import Literal
 SourceName = Literal["ons_eol", "ons_ufv", "ccee_pld"]
 ALLOWED_HOSTS: frozenset[str] = frozenset({
     "ons-aws-prod-opendata.s3.amazonaws.com",
-    "dadosabertos.ccee.org.br",
-    "pda-download.ccee.org.br",
+    "raw.githubusercontent.com",
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
 })
 
 ONS_ALLOWLIST_COLUMNS: tuple[str, ...] = (
