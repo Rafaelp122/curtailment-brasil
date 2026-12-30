@@ -8,13 +8,6 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
-from tests.factories.ingestion import (
-    make_ccee_csv,
-    make_ccee_pkg_json,
-    make_ons_parquet,
-    make_s3_list_xml,
-    make_settings,
-)
 
 from ingestion.cli import main as cli_main
 from ingestion.config import DATASET_SPECS
@@ -28,6 +21,13 @@ from ingestion.http import (
 from ingestion.manifest import latest_committed
 from ingestion.sources import CCEE_PACKAGE_SHOW, ONS_S3_BASE, sync_sources
 from ingestion.storage import ValidationResult, resolve_safe_path, validate_with_duckdb
+from tests.factories.ingestion import (
+    make_ccee_csv,
+    make_ccee_pkg_json,
+    make_ons_parquet,
+    make_s3_list_xml,
+    make_settings,
+)
 
 PUBLIC_RESOLVER = lambda _host: ["93.184.216.34"]  # noqa: E731
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
